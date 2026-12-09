@@ -1,0 +1,81 @@
+groups:
+  - name: ai-assistants-vk-cost
+    rules:
+      - alert: LlmEstimatedCostShareTooHigh
+        expr: |
+          (
+            sum(increase(llm_cost_usd_total{source=~"table|flat"}[1h]))
+            /
+            clamp_min(
+              sum(increase(llm_cost_usd_total{source=~"cost_rub|table|flat"}[1h])),
+              0.000001
+            )
+          ) > 0.35
+          and
+          sum(increase(llm_cost_usd_total{source=~"cost_rub|table|flat"}[1h])) > 5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Estimated LLM spend share is too high"
+          description: |
+            More than 35% of hourly LLM spend comes from source=table|flat
+            while source=cost_rub is expected for Polza factual billing.
+            Check RUB_PER_USD, POLZA_COST_MULTIPLIER, and recent provider pricing updates.
+
+  - name: ai-assistants-vk-memory
+    rules:
+      - alert: MemoryEmbedErrors
+        expr: increase(memory_embed_total{result="error"}[15m]) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory embedding errors"
+          description: |
+            More than 5 embedding errors in 15 minutes.
+            New facts are skipped; the chat continues without the memory block.
+
+      - alert: MemoryIngestFailures
+        expr: increase(memory_ingest_total{status="failed"}[15m]) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory file ingest failures"
+          description: |
+            More than 5 file ingest failures in 15 minutes.
+            Failed files stay marked failed; chat search skips them.
+
+      - alert: MemoryFileFactsFailures
+        expr: increase(memory_file_facts_jobs_total{status="failed"}[15m]) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory file fact extraction failures"
+          description: |
+            More than 5 file fact extraction failures in 15 minutes.
+            The file stays saved; chat continues without the new facts.
+
+      - alert: MemoryVisionFailures
+        expr: increase(memory_vision_total{result="failed"}[15m]) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory vision caption failures"
+          description: |
+            More than 5 vision caption failures in 15 minutes.
+            Photos and scans stay marked failed; chat search skips them.
+
+      - alert: MemoryRerankErrors
+        expr: increase(memory_rerank_total{result="error"}[15m]) > 5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory reranker errors"
+          description: |
+            Rerank errors are rising. Search still falls back to RRF order.
+            Check MEMORY_RERANK_MODEL.

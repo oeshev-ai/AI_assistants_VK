@@ -172,6 +172,44 @@ async def test_video_send_falls_back_to_doc(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.asyncio
+async def test_video_auth_error_falls_back_to_doc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """video.save с ключом сообщества отвечает кодом 5. Ролик уходит документом."""
+    from app.vk.errors import VkAuthError
+    from app.vk.types import Bot
+
+    class _API:
+        group_id = 1
+
+        async def upload_video(self, data: bytes, filename: str) -> str:
+            raise VkAuthError("User authorization failed", code="5", error_code=5)
+
+        async def upload_doc(self, peer_id: int, data: bytes, filename: str) -> str:
+            assert data == b"mp4"
+            assert filename == "clip.mp4"
+            return "doc1_3"
+
+        async def send_message(
+            self, chat_id: int, body: dict[str, object]
+        ) -> dict[str, object]:
+            assert body["attachment"] == "doc1_3"
+            return {
+                "peer_id": chat_id,
+                "message_id": 1,
+                "conversation_message_id": 1,
+                "text": "",
+            }
+
+    monkeypatch.setattr("app.vk.uploads.VIDEO_PROCESS_PAUSE", 0)
+    bot = Bot(_API())  # type: ignore[arg-type]
+    sent = await bot.send_video(
+        4, type("P", (), {"data": b"mp4", "filename": "clip.mp4"})()
+    )
+    assert sent.conversation_message_id == 1
+
+
+@pytest.mark.asyncio
 async def test_voice_fallback_keeps_ogg_name(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.vk.errors import VkBadRequest
     from app.vk.types import Bot

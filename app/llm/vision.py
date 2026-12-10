@@ -8,6 +8,8 @@ import logging
 import math
 from typing import Any
 
+from app.vk.types import File
+
 logger = logging.getLogger("Vision")
 
 MAX_IMAGE_SIZE_MB = 20
@@ -28,9 +30,13 @@ class VisionError(Exception):
 
 
 async def download_telegram_file(
-    bot: Any, file_id: str, *, max_bytes: int | None = None
+    bot: Any, file_id: str | File, *, max_bytes: int | None = None
 ) -> bytes:
-    """Скачивает вложение. ``file_id`` — URL из Bot API MAX."""
+    """Скачивает вложение.
+
+    ``file_id`` — URL или объект ``File``. Объект нужен, когда VK отдал
+    страницу просмотра: в нём есть peer_id, cmid и doc_ref.
+    """
     limit = MAX_IMAGE_SIZE_MB * 1024 * 1024 if max_bytes is None else max_bytes
     buffer = io.BytesIO()
     try:

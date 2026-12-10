@@ -12,6 +12,7 @@ import structlog
 
 from app.vk.client import VkClient
 from app.vk.errors import (
+    VkAuthError,
     VkBadRequest,
     VkKeyboardError,
     VkNetworkError,
@@ -688,7 +689,7 @@ class Bot:
             token = await self.client.upload_video(data, name)
             await asyncio.sleep(VIDEO_PROCESS_PAUSE)
             return token
-        except (TimeoutError, VkBadRequest, VkNetworkError) as exc:
+        except (TimeoutError, VkAuthError, VkBadRequest, VkNetworkError) as exc:
             logger.info("vk_video_doc_fallback", chat_id=chat_id, error=str(exc))
             doc_name = name if name.lower().endswith(".mp4") else "video.mp4"
             return await self.client.upload_doc(chat_id, data, doc_name)

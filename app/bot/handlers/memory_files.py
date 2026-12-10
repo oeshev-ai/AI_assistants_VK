@@ -408,7 +408,8 @@ async def accept_memory_upload(
     memory_files: FileStore | None,
 ) -> None:
     """Документ или картинка на шаге «Добавить файл» сохраняется сразу."""
-    from app.bot.constants import VisionError, download_telegram_file
+    from app.bot.constants import VisionError
+    from app.bot.upload_flow import download_attachment
     from app.memory.parse import (
         is_docx_document,
         is_image_document,
@@ -427,7 +428,7 @@ async def accept_memory_upload(
         await _leave_file_step(message, state, memory_files)
         return
     try:
-        data = await download_telegram_file(bot, document.file_id, max_bytes=limit)
+        data = await download_attachment(bot, document.file_id, max_bytes=limit)
     except VisionError as exc:
         await message.answer(exc.message)
         await _leave_file_step(message, state, memory_files)
@@ -466,8 +467,9 @@ async def accept_memory_photos(
     memory_files: FileStore | None,
 ) -> None:
     """Фото на шаге «Добавить файл» идёт в то же сохранение, что кнопка памяти."""
-    from app.bot.constants import VisionError, download_telegram_file
+    from app.bot.constants import VisionError
     from app.bot.handlers.photo import incoming_photos_from_message
+    from app.bot.upload_flow import download_attachment
 
     photos = incoming_photos_from_message(message)
     bot = message.bot
@@ -483,7 +485,7 @@ async def accept_memory_photos(
             failed = True
             continue
         try:
-            data = await download_telegram_file(bot, photo.file_id, max_bytes=limit)
+            data = await download_attachment(bot, photo.file_id, max_bytes=limit)
         except VisionError as exc:
             await message.answer(exc.message)
             failed = True

@@ -218,7 +218,7 @@ class Settings:
 
     @property
     def vk_update_mode(self) -> str:
-        """``polling`` (dev) или ``webhook`` (prod-рекомендация MAX)."""
+        """``polling`` (dev) или ``webhook`` (Callback API в prod)."""
         return _choice("VK_UPDATE_MODE", "polling", {"polling", "webhook"})
 
     @property
@@ -260,6 +260,11 @@ class Settings:
     @property
     def vk_api_rps(self) -> float:
         return _positive_float("VK_API_RPS", 20)
+
+    @property
+    def vk_video_as_doc(self) -> bool:
+        """Ключ сообщества без права video: ролик сразу уходит документом."""
+        return _strict_flag("VK_VIDEO_AS_DOC", False)
 
     @property
     def stream_edit_interval(self) -> float:

@@ -24,7 +24,7 @@
 - Файл больше лимита прямой обработки уходит по одноразовой HTTPS-ссылке в Object Storage, затем бот сам делает STT.
 - Погода, курсы валют и свежие факты из интернета модель не выдумывает: для них есть отдельные инструменты.
 
-Команды: `/start`, `/help`, `/menu` (Главное меню), `/cancel`. «Персоны», «Темы» и «Настройки» — кнопки главного меню. Остальное — inline-кнопки.
+Команды: `/start`, `/cancel`. «Персоны», «Темы», «Настройки» и «Помощь» — кнопки главного меню. Остальное — inline-кнопки.
 
 ## Как устроен код
 
@@ -141,17 +141,19 @@ Compose сам выставляет `ENVIRONMENT=production`, `REDIS_URL` на �
 - `MEMORY_ENABLED=1`, а `MEMORY_DB_URL` пустой или без пароля, либо Postgres не открылся;
 - `ARQ_ENABLED=1`, а пул очереди не поднялся — в процесс бота задачи не переносятся.
 
-`ENVIRONMENT=production` сам по себе не включает webhook. Для prod по рекомендации MAX:
+`ENVIRONMENT=production` сам по себе не включает webhook. Для prod включите Callback API в управлении сообществом и задайте:
 
 ```text
 VK_UPDATE_MODE=webhook
 VK_CALLBACK_SECRET=<5–256 символов A-Za-z0-9_->
-VK_CALLBACK_URL=https://assist-max.mrischool.ru/max/webhook
+VK_CALLBACK_CONFIRMATION=<строка из настроек Callback API>
 ```
 
-Пустой `VK_CALLBACK_URL` собирается как `{UPLOAD_PUBLIC_BASE_URL}/max/webhook`. Endpoint — `POST` на health-порту (Compose: `127.0.0.1:8085`); nginx (`deploy/nginx/assist-max.mrischool.ru.conf`) проксирует хост на 8085. Ответ `200` уходит сразу, обработка апдейта идёт в фоне. Секрет сверяется по заголовку `X-Max-Bot-Api-Secret` (constant-time); чужой секрет → `404`. Тело ограничено 2 МиБ и на nginx (`client_max_body_size`), и в aiohttp (health-app иначе держит потолок под upload). При `polling` бот снимает webhook-подписки, чтобы режимы не дрались.
+Адрес сервера в VK — `https://<домен>/vk/webhook`. Его, тот же секрет и строку подтверждения вводят вручную: «Управление» → «Настройки» → «Работа с API» → «Callback API». Бот этот сервер сам не создаёт. Пустой `VK_CALLBACK_URL` собирается как `{UPLOAD_PUBLIC_BASE_URL}/vk/webhook` и служит только подсказкой для nginx; в кабинет VK он не уходит.
 
-На nginx для `/max/webhook` стоит `limit_req` 50r/s с burst 100 на IP (MAX шлёт апдейты со своих серверов — общий egress). Отсев `limit_req` даёт **503 до приложения**, метрики бота его не видят. Смотрите `/var/log/nginx/max-webhook.access.log`: `status=503` и `limit=REJECTED`. Пример: `awk '$9==503 || /limit=REJECTED/' /var/log/nginx/max-webhook.access.log`. Рост 503 на вебхуке — риск ретраев MAX и снятия подписки.
+Endpoint — `POST /vk/webhook` на health-порту (Compose публикует `127.0.0.1:8086`); пример nginx (`deploy/nginx/assist-vk.example.conf`) проксирует хост на 8086. На `type=confirmation` бот отвечает телом `VK_CALLBACK_CONFIRMATION`. На остальные события сразу отдаёт `ok`, обработка идёт в фоне. Секрет сверяется по полю JSON `secret` (constant-time), вместе с ним — `group_id`; чужой секрет или чужое сообщество дают `404`. Тело ограничено 2 МиБ и на nginx (`client_max_body_size`), и в aiohttp (health-app иначе держит потолок под upload). Режим `polling` читает Bots Long Poll и настройки Callback API не меняет.
+
+На nginx для `/vk/webhook` стоит `limit_req` 50 r/s с burst 100 на IP (VK шлёт события со своих серверов — общий egress). Отсев `limit_req` даёт **503 до приложения**, метрики бота его не видят. Смотрите `/var/log/nginx/vk-webhook.access.log`: `status=503` и `limit=REJECTED`. Пример: `awk '$9==503 || /limit=REJECTED/' /var/log/nginx/vk-webhook.access.log`. Рост 503 на вебхуке — риск повторных запросов VK и отключения сервера в настройках сообщества.
 
 Локально без Docker пустой allowlist пускает всех, бюджеты могут быть нулевыми, а недоступный Redis заменяется памятью процесса. Эта память не переживает рестарт и не общая между ботом и воркером.
 
@@ -184,7 +186,7 @@ LLM_USER_DAILY_BUDGET_USD=1.5
 docker compose up -d --build
 ```
 
-Проверка: `GET http://127.0.0.1:${HEALTH_PORT:-8082}/live` отвечает, что процесс жив (на VPS обычно `8085`). `GET /ready` и `GET /health` пингуют Redis и провайдеров и отдают 503, если зависимость недоступна. Метрики Prometheus — `http://127.0.0.1:8083/metrics`. Порты меняются через `HEALTH_PORT` и `METRICS_PORT`.
+Проверка: `GET http://127.0.0.1:${HEALTH_PORT:-8086}/live` отвечает, что процесс жив. `GET /ready` и `GET /health` пингуют Redis и провайдеров и отдают 503, если зависимость недоступна. Метрики Prometheus — `http://127.0.0.1:${METRICS_PORT:-8087}/metrics`. Порты меняются через `HEALTH_PORT` и `METRICS_PORT`.
 
 Очередь картинок, TTS и STT (в `.env` ещё `ARQ_ENABLED=1`):
 

@@ -82,13 +82,53 @@ from app.bot.vk_text import (
 )
 from app.infra.cost_tracker import prefer_cost_rub
 from app.infra.settings import get_settings
+from app.llm.vision import MAX_IMAGE_SIZE_MB, VisionError
 from app.media.media_utils import prepare_audio_file_for_stt
 from app.vk.errors import VkRetryAfter
-from app.vk.types import MessageId
+from app.vk.types import File, MessageId
+
+
+async def download_attachment(
+    bot: object,
+    source: str | bytes | File,
+    *,
+    max_bytes: int | None = None,
+) -> bytes:
+    """Скачивает вложение. В LLM уходят только байты.
+
+    ``bytes`` возвращаются как есть. Строка — URL. ``File`` несёт peer_id,
+    cmid и doc_ref, чтобы забрать файл, если VK отдал страницу просмотра.
+    """
+    if isinstance(source, bytes):
+        return source
+    limit = MAX_IMAGE_SIZE_MB * 1024 * 1024 if max_bytes is None else max_bytes
+    buffer = io.BytesIO()
+    download = getattr(bot, "download", None)
+    if download is None:
+        raise VisionError("Не удалось загрузить файл")
+    try:
+        await download(source, destination=buffer, max_bytes=limit)
+    except Exception as exc:
+        code = getattr(exc, "code", "")
+        if code == "attachment.too_large":
+            limit_mb = max(1, (limit + 1024 * 1024 - 1) // (1024 * 1024))
+            raise VisionError(
+                f"Файл слишком большой. Максимум — {limit_mb} МБ."
+            ) from exc
+        if code in {"attachment.html", "attachment.broken", "attachment.truncated"}:
+            raise VisionError(
+                getattr(exc, "message", "") or "Не удалось загрузить файл"
+            ) from exc
+        logger.exception("Не удалось скачать файл")
+        raise VisionError("Не удалось загрузить файл") from exc
+    data = buffer.getvalue()
+    if not data:
+        raise VisionError("Файл пустой.")
+    return data
 
 
 async def _download_voice(message: Message) -> tuple[bytes, str]:
-    """Скачивает голосовое сообщение Telegram в память.
+    """Скачивает голосовое сообщение в память.
 
     Returns:
         ``(audio_bytes, filename)``.

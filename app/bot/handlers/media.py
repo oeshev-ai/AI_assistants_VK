@@ -21,7 +21,6 @@ from app.bot.constants import (
     VkBadRequest,
     build_image_content,
     build_multimodal_content,
-    download_telegram_file,
     ensure_within_size_limit,
     extract_image_from_message,
     io,
@@ -34,9 +33,10 @@ from app.bot.handlers.photo import (
     deliver_album,
     incoming_photos_from_message,
 )
+from app.bot.upload_flow import download_attachment
 from app.infra.settings import get_settings
 from app.storage.pending_media import PendingMediaStorage
-from app.vk.types import is_message_id
+from app.vk.types import File, is_message_id
 
 
 async def on_upload_cancel(
@@ -239,7 +239,7 @@ async def handle_photo(
     s3_storage: object | None = None,
     memory_files: object | None = None,
 ) -> None:
-    """Одно сообщение MAX может нести несколько картинок — это один альбом.
+    """Одно сообщение VK может нести несколько картинок — это один альбом.
 
     Text rate limit is consumed once in ``route_album``, not per photo.
     """
@@ -286,6 +286,16 @@ async def handle_photo(
     await deliver_album(built, turn)
 
 
+def _incoming_documents(message: Message) -> list[File]:
+    """Все файлы сообщения. Один документ остаётся в ``message.document``."""
+    raw = getattr(message, "documents", None)
+    if isinstance(raw, list) and raw:
+        return [item for item in raw if isinstance(item, File)]
+    if message.document is not None:
+        return [message.document]
+    return []
+
+
 async def handle_document(
     message: Message,
     assistant: AssistAIClient,
@@ -295,7 +305,60 @@ async def handle_document(
     s3_storage: object | None = None,
     memory_files: object | None = None,
 ) -> None:
-    """Документ: картинка/PDF через Vision; аудио/видео — в media pipeline персоны."""
+    """Документ: картинка/PDF через Vision; аудио/видео — в media pipeline персоны.
+
+    Несколько файлов в одном сообщении идут по очереди. Занятый мастер
+    отвечает один раз.
+    """
+    docs = _incoming_documents(message)
+    if len(docs) <= 1:
+        await _handle_one_document(
+            message,
+            assistant,
+            topic_storage,
+            assistant_storage,
+            state,
+            s3_storage,
+            memory_files,
+        )
+        return
+    from app.bot.states import MemoryFileSG
+
+    in_memory_upload = (
+        state is not None and await state.get_state() == MemoryFileSG.upload.state
+    )
+    if not in_memory_upload and await R._reject_if_busy(message, state):
+        return
+    saved_document = message.document
+    saved_documents = list(message.documents)
+    try:
+        for doc in docs:
+            message.document = doc
+            message.documents = [doc]
+            await _handle_one_document(
+                message,
+                assistant,
+                topic_storage,
+                assistant_storage,
+                state,
+                s3_storage,
+                memory_files,
+            )
+    finally:
+        message.document = saved_document
+        message.documents = saved_documents
+
+
+async def _handle_one_document(
+    message: Message,
+    assistant: AssistAIClient,
+    topic_storage: TopicHistoryStorage,
+    assistant_storage: AssistantStorage,
+    state: FSMContext,
+    s3_storage: object | None = None,
+    memory_files: object | None = None,
+) -> None:
+    """Один файл из сообщения."""
     from app.bot.states import MemoryFileSG
 
     if state is not None and await state.get_state() == MemoryFileSG.upload.state:
@@ -344,7 +407,7 @@ async def handle_document(
                 )
                 return
             try:
-                data = await download_telegram_file(
+                data = await download_attachment(
                     bot, document, max_bytes=_pull_limit_bytes()
                 )
             except VisionError as exc:
@@ -398,7 +461,7 @@ async def handle_document(
                 )
                 return
             try:
-                docx_data = await download_telegram_file(
+                docx_data = await download_attachment(
                     bot, document.file_id, max_bytes=cap
                 )
             except VisionError as exc:
@@ -446,7 +509,7 @@ async def handle_document(
                 )
                 return
             try:
-                text_data = await download_telegram_file(
+                text_data = await download_attachment(
                     bot, document.file_id, max_bytes=text_cap
                 )
             except VisionError as exc:
@@ -468,7 +531,7 @@ async def handle_document(
     user_media: list[UserMedia] | None = None
     pdf_bytes: bytes | None = None
     try:
-        data = await download_telegram_file(bot, file_id, max_bytes=doc_cap)
+        data = await download_attachment(bot, file_id, max_bytes=doc_cap)
         if mime.startswith("image/"):
             ensure_within_size_limit(data, label="Файл")
         caption = message.caption or ""

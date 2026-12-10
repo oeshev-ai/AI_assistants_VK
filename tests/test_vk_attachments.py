@@ -84,6 +84,26 @@ def test_video_hint_and_album_id() -> None:
     assert album.media_group_id == "8"
 
 
+def test_several_documents_all_survive() -> None:
+    message = message_from_api(
+        _message(
+            [
+                {
+                    "type": "doc",
+                    "doc": {"url": "https://cdn/a.pdf", "size": 1, "title": "a.pdf"},
+                },
+                {
+                    "type": "doc",
+                    "doc": {"url": "https://cdn/b.txt", "size": 2, "title": "b.txt"},
+                },
+            ]
+        ),
+        Bot(client=None),  # type: ignore[arg-type]
+    )
+    assert [item.file_name for item in message.documents] == ["a.pdf", "b.txt"]
+    assert message.document is not None and message.document.file_name == "a.pdf"
+
+
 def test_start_payload() -> None:
     message = message_from_api(
         _message([], text="Начать", payload='{"command":"start"}'),

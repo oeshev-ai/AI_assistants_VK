@@ -8,7 +8,9 @@ from app.bot.constants import (
     _FLOW_KEYS,
     _KEEP_OUTGOING,
     _LAST_MENU_MESSAGE,
+    _LAST_MENU_SNAPSHOT,
     _MENU_ANCHOR,
+    _MENU_BODY,
     _MENU_STALE,
     _SCREEN_KEYS,
     _SCREEN_PICKER,
@@ -53,13 +55,13 @@ from app.bot.models import (  # noqa: F401
     _vision_model_of,
 )
 from app.bot.states import MemoryFileSG
-from app.vk.errors import VkNetworkError, VkPermissionError
-from app.vk.types import (
-    MessageId,
-    _positive_int,
-    is_message_id,
-    latest_outgoing_cmid,
+from app.vk.errors import (
+    VkCantEditKind,
+    VkEditTooOld,
+    VkNetworkError,
+    VkPermissionError,
 )
+from app.vk.types import MessageId, is_message_id, latest_outgoing_cmid, positive_int
 
 
 def _query_message(query: CallbackQuery) -> Message | None:
@@ -104,6 +106,9 @@ async def _reset_flow(state: FSMContext) -> None:
     kept: dict[str, Any] = {}
     if is_message_id(anchor):
         kept[_MENU_ANCHOR] = anchor
+    body = data.get(_MENU_BODY)
+    if isinstance(body, dict):
+        kept[_MENU_BODY] = body
     if isinstance(stale, list) and stale:
         kept[_MENU_STALE] = [item for item in stale if is_message_id(item)]
     if isinstance(chrome, list):
@@ -113,7 +118,7 @@ async def _reset_flow(state: FSMContext) -> None:
 
 
 async def _delete_bot_message(message: Message) -> None:
-    """Удаляет сообщение бота. Сбой Telegram не пробрасываем — это уборка."""
+    """Удаляет сообщение бота. Сбой удаления остаётся в логе — это уборка."""
     from app.vk.errors import VkNetworkError
 
     try:
@@ -174,7 +179,11 @@ async def _drop_menu_anchor(message: Message, state: FSMContext) -> None:
     """Убирает текущее меню из чата, чтобы оно не торчало среди реплик."""
     data = await state.get_data()
     leftover = await _delete_menu_messages(message, _menu_ids_to_delete(data))
-    payload: dict[str, Any] = {_MENU_ANCHOR: None, _MENU_STALE: leftover}
+    payload: dict[str, Any] = {
+        _MENU_ANCHOR: None,
+        _MENU_STALE: leftover,
+        _MENU_BODY: None,
+    }
     await state.update_data(payload)
 
 
@@ -191,12 +200,35 @@ async def _try_edit_chat_keyboard(
     bot = getattr(message, "bot", None)
     if bot is None:
         return False
+    cached = _menu_snapshot(data.get(_MENU_BODY))
+    if cached is not None and is_message_id(stored):
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=message.chat.id,
+                message_id=stored,
+                reply_markup=menu,
+                snapshot=cached,
+            )
+        except VkBadRequest as exc:
+            logger.warning(
+                "menu_keyboard_edit_failed",
+                chat_id=message.chat.id,
+                message_id=stored,
+                error=str(exc),
+            )
+        else:
+            logger.info(
+                "menu_keyboard_updated",
+                chat_id=message.chat.id,
+                message_id=stored,
+            )
+            return True
     visible = await _latest_outgoing_id(bot, message.chat.id, _keyboard_skip(message))
     anchor = visible if visible is not None else stored
     if not is_message_id(anchor):
         return False
     try:
-        await bot.edit_message_reply_markup(
+        used = await bot.edit_message_reply_markup(
             chat_id=message.chat.id,
             message_id=anchor,
             reply_markup=menu,
@@ -209,8 +241,13 @@ async def _try_edit_chat_keyboard(
             error=str(exc),
         )
         return False
+    payload: dict[str, Any] = {}
     if anchor != stored:
-        await state.update_data({_MENU_ANCHOR: anchor})
+        payload[_MENU_ANCHOR] = anchor
+    if isinstance(used, dict):
+        payload[_MENU_BODY] = used
+    if payload:
+        await state.update_data(payload)
     logger.info(
         "menu_keyboard_updated",
         chat_id=message.chat.id,
@@ -219,15 +256,31 @@ async def _try_edit_chat_keyboard(
     return True
 
 
+def _menu_snapshot(raw: object) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    text = raw.get("text")
+    media = raw.get("attachment")
+    text_s = text if isinstance(text, str) else ""
+    media_s = media if isinstance(media, str) else ""
+    if not text_s and not media_s:
+        return None
+    return {"text": text_s, "attachment": media_s}
+
+
 def _keyboard_skip(message: Message) -> set[int]:
-    """Экран, с которого нажали кнопку, и реплики, которые сейчас удалятся."""
+    """Экран, с которого нажали кнопку, и реплики, которые сейчас удалятся.
+
+    Берётся ``conversation_message_id``: глобальный ``message_id`` входящего
+    может совпасть с cmid чужого исходящего.
+    """
     skip: set[int] = set()
-    own = _positive_int(getattr(message, "message_id", None))
+    own = positive_int(getattr(message, "conversation_message_id", None))
     if own:
         skip.add(own)
     bucket = _CHROME_BUCKET.get()
     if bucket:
-        skip.update(_positive_int(item) for item in bucket)
+        skip.update(positive_int(item) for item in bucket)
         skip.discard(0)
     return skip
 
@@ -346,6 +399,7 @@ class _CleanChat(BaseMiddleware):
         bucket: list[MessageId] = []
         token = _CHROME_BUCKET.set(bucket)
         menu_token = _LAST_MENU_MESSAGE.set(None)
+        snap_token = _LAST_MENU_SNAPSHOT.set(None)
         try:
             if isinstance(event, Message) and isinstance(state, FSMContext):
                 current = await state.get_state()
@@ -368,9 +422,15 @@ class _CleanChat(BaseMiddleware):
             return await handler(event, data)
         finally:
             menu_id = _LAST_MENU_MESSAGE.get()
+            menu_body = _LAST_MENU_SNAPSHOT.get()
             _LAST_MENU_MESSAGE.reset(menu_token)
+            _LAST_MENU_SNAPSHOT.reset(snap_token)
             if isinstance(state, FSMContext) and is_message_id(menu_id):
-                await state.update_data({_MENU_ANCHOR: menu_id})
+                payload: dict[str, Any] = {_MENU_ANCHOR: menu_id}
+                remembered = _menu_snapshot(menu_body)
+                if remembered is not None:
+                    payload[_MENU_BODY] = remembered
+                await state.update_data(payload)
             if isinstance(state, FSMContext):
                 await _append_chrome(state, bucket)
             _CHROME_BUCKET.reset(token)
@@ -419,12 +479,18 @@ async def _close_screen(message: Message, state: FSMContext, key: str) -> None:
 async def _edit_inline(
     message: Message, text: str, markup: InlineKeyboardMarkup | None
 ) -> None:
-    """Правит текст и кнопки. Повтор того же текста Telegram не считает ошибкой."""
+    """Правит текст и кнопки. Тот же текст VK не считает ошибкой.
+
+    909 и 920: экран старше суток или нередактируемого типа заменяется новым.
+    """
     try:
         await message.edit_text(text, reply_markup=markup)
     except VkBadRequest as exc:
-        if "message is not modified" not in str(exc).lower():
-            logger.warning("Не удалось обновить сообщение: %s", exc)
+        if "message is not modified" in str(exc).lower():
+            return
+        logger.warning("Не удалось обновить сообщение: %s", exc)
+        if isinstance(exc, (VkEditTooOld, VkCantEditKind)):
+            await message.answer(text, reply_markup=markup)
 
 
 _BUSY_STEP = (

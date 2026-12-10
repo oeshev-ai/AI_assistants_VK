@@ -218,7 +218,7 @@ async def test_handle_document_offers_docx_save(
 
     monkeypatch.setattr("app.bot.handlers.media.R._reject_if_busy", not_busy)
     monkeypatch.setattr("app.bot.handlers.media.rate_limiter.check_text_limit", allow)
-    monkeypatch.setattr("app.bot.handlers.media.download_telegram_file", download)
+    monkeypatch.setattr("app.bot.handlers.media.download_attachment", download)
     monkeypatch.setattr("app.memory.save_offer.offer_file_message", offer)
 
     class _User:
@@ -284,7 +284,7 @@ async def test_chat_pdf_uses_memory_file_cap_not_20mb(
 
     monkeypatch.setattr("app.bot.handlers.media.R._reject_if_busy", not_busy)
     monkeypatch.setattr("app.bot.handlers.media.rate_limiter.check_text_limit", allow)
-    monkeypatch.setattr("app.bot.handlers.media.download_telegram_file", download)
+    monkeypatch.setattr("app.bot.handlers.media.download_attachment", download)
     monkeypatch.setattr("app.bot.handlers.media.process_pdf", lambda _data: [b"png"])
     monkeypatch.setattr("app.bot.handlers.media.R._process_vision_message", vision)
     monkeypatch.setattr(

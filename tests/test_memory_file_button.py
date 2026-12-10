@@ -291,7 +291,7 @@ async def test_saved_photo_stops_waiting_for_a_file(
     async def files_screen(*_args: object, **_kwargs: object) -> None:
         opened.append(1)
 
-    monkeypatch.setattr("app.bot.constants.download_telegram_file", download)
+    monkeypatch.setattr("app.bot.upload_flow.download_attachment", download)
     monkeypatch.setattr("app.bot.handlers.memory_files.accept_save", saved)
     monkeypatch.setattr("app.bot.handlers.memory_files.open_files", files_screen)
     sent: list[str] = []
@@ -340,7 +340,7 @@ async def test_failed_memory_upload_leaves_the_wait(
     async def files_screen(*_args: object, **_kwargs: object) -> None:
         opened.append(1)
 
-    monkeypatch.setattr("app.bot.constants.download_telegram_file", download)
+    monkeypatch.setattr("app.bot.upload_flow.download_attachment", download)
     monkeypatch.setattr("app.bot.handlers.memory_files.open_files", files_screen)
     sent: list[str] = []
 

@@ -1,4 +1,4 @@
-"""Правки стрима реже лимита Telegram, индикатор typing не гаснет."""
+"""Правки стрима реже лимита VK, индикатор typing не гаснет."""
 
 from __future__ import annotations
 
@@ -8,11 +8,12 @@ import pytest
 
 from app.bot import runtime as R
 from app.bot import text_delivery
-from app.bot.constants import STREAM_EDIT_INTERVAL, STREAM_TYPING_INTERVAL
+from app.bot.constants import STREAM_TYPING_INTERVAL
+from app.infra.settings import get_settings
 
 
 def test_stream_pacing_stays_under_vk_edit_limit() -> None:
-    assert 1.5 <= STREAM_EDIT_INTERVAL <= 2.5
+    assert 1.5 <= get_settings().stream_edit_interval <= 2.5
     assert STREAM_TYPING_INTERVAL == pytest.approx(5.0)
 
 

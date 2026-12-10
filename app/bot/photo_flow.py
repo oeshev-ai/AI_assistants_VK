@@ -9,6 +9,7 @@ import structlog
 from app.bot import models as M
 from app.bot import runtime as R
 from app.bot.photo_router import PhotoDecision, asks_for_video, decide
+from app.bot.upload_flow import download_attachment
 from app.infra.cost_tracker import (
     BudgetExceededError,
     cost_tracker,
@@ -27,7 +28,6 @@ from app.llm.video_settings import video_settings_from
 from app.llm.vision import (
     VisionError,
     build_multimodal_content,
-    download_telegram_file,
     ensure_within_size_limit,
 )
 from app.media.media_tools import (
@@ -1066,7 +1066,7 @@ async def _download(turn: Any, media: PendingMedia) -> list[UserMedia] | None:
     loaded: list[UserMedia] = []
     try:
         for item in media.items:
-            data = await download_telegram_file(bot, item.file_id)
+            data = await download_attachment(bot, item.file_id)
             ensure_within_size_limit(data, label="Фото")
             loaded.append(
                 UserMedia(

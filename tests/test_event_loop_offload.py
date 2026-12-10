@@ -45,7 +45,7 @@ async def test_pdf_render_runs_off_the_event_loop(
 
     monkeypatch.setattr(media_mod.R, "_reject_if_busy", not_busy)
     monkeypatch.setattr(media_mod.rate_limiter, "check_text_limit", allow)
-    monkeypatch.setattr(media_mod, "download_telegram_file", download)
+    monkeypatch.setattr(media_mod, "download_attachment", download)
     monkeypatch.setattr(media_mod, "process_pdf", fake_pdf)
     monkeypatch.setattr(media_mod.R, "_process_vision_message", vision)
 

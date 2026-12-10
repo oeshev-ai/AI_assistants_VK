@@ -24,15 +24,12 @@ RUN apt-get update \
     && groupadd --system app \
     && useradd --system --gid app --home-dir /app app
 
-COPY certs/russian_trusted_root_ca.pem /usr/local/share/ca-certificates/russian_trusted_root_ca.crt
-RUN update-ca-certificates
-
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=app:app . .
 
 USER app
 
-EXPOSE 8082 8083
+EXPOSE 8086 8087
 
 ENTRYPOINT ["/bin/sh", "/app/scripts/docker-entrypoint.sh"]
 CMD ["python", "-m", "app.bot"]

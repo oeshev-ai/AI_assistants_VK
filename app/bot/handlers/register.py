@@ -42,6 +42,7 @@ from app.bot.handlers.assistants import (
 )
 from app.bot.handlers.chat import handle_text, handle_voice
 from app.bot.handlers.commands import (
+    MenuLabel,
     _CommandLeavesWizard,
     cmd_cancel,
     cmd_help,
@@ -49,6 +50,7 @@ from app.bot.handlers.commands import (
     cmd_start,
     cmd_unknown,
     on_menu_help_button,
+    on_menu_label,
 )
 from app.bot.handlers.media import (
     handle_audio,
@@ -153,7 +155,8 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
     """Команды /start, /help, /menu, /cancel.
 
     «Персоны», «Темы», «Настройки» и «Помощь» — кнопки главного меню. Остальное — inline.
-    Любой некомандный текст ловит ``F.text``.
+    Старый клиент шлёт подпись кнопки текстом: её ловит ``MenuLabel`` раньше диалога.
+    Любой другой некомандный текст ловит ``F.text``.
     """
     dispatcher.membership.register(_log_membership)
     dispatcher.message.middleware(R._CleanChat())
@@ -165,6 +168,7 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(cmd_cancel, Command("cancel"))
     dispatcher.message.register(cmd_memory, Command("memory"))
     dispatcher.message.register(cmd_remember, Command("remember"))
+    dispatcher.message.register(on_menu_label, MenuLabel())
     dispatcher.callback_query.register(
         on_menu_assistants_button, F.data == "menu:assistants"
     )

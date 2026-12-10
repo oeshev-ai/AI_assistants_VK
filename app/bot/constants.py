@@ -58,7 +58,6 @@ from app.llm.vision import (
     VisionError,
     build_image_content,
     build_multimodal_content,
-    download_telegram_file,
     ensure_within_size_limit,
     extract_image_from_message,
     process_pdf,
@@ -131,8 +130,6 @@ from app.vk.types import (
 
 logger = structlog.get_logger("VkBot")
 
-# Правка стрима не чаще, чем разрешает STREAM_EDIT_INTERVAL (по умолчанию 2 с).
-STREAM_EDIT_INTERVAL = 2.0
 # messages.setActivity гаснет примерно через 10 с — обновляем каждые 5.
 STREAM_TYPING_INTERVAL = 5.0
 # Inline VK: 6 рядов и 10 кнопок. Тема занимает 3 кнопки плюс служебные ряды.
@@ -155,8 +152,7 @@ def welcome_text(search_enabled: bool) -> str:
         "Привет! Я AI-персона: отвечаю на вопросы, рисую, делаю короткие видео, "
         f"расшифровываю аудио, озвучиваю, {closing}.\n\n"
         "Просто напишите или пришлите файл — я сам пойму, что нужно.\n"
-        "Главное меню под полем ввода (/menu): персоны, темы, настройки и помощь.\n\n"
-        "Подробности — /help."
+        "Главное меню под полем ввода: персоны, темы, настройки и помощь."
     )
 
 
@@ -312,6 +308,9 @@ _SCREEN_PICKER = "screen_picker"
 _SCREEN_PRESETS = "screen_presets"
 _SCREEN_MEMORY = "screen_memory"
 _MENU_ANCHOR = "menu_anchor"
+# Текст и вложения сообщения, на котором висит клавиатура. Чтобы правка
+# кнопок не запрашивала messages.getByConversationMessageId.
+_MENU_BODY = "menu_body"
 # Старые сообщения с кнопками «Персоны»/«Темы», пока их не удалось удалить.
 _MENU_STALE = "menu_stale"
 _CHROME = "chrome_ids"
@@ -322,6 +321,10 @@ _KEEP_OUTGOING: ContextVar[bool] = ContextVar("keep_outgoing", default=False)
 # Сообщение этого хода, на котором висит клавиатура под полем ввода.
 _LAST_MENU_MESSAGE: ContextVar[MessageId | None] = ContextVar(
     "last_menu_message", default=None
+)
+# ``{"text": ..., "attachment": ...}`` для этого же сообщения.
+_LAST_MENU_SNAPSHOT: ContextVar[dict[str, str] | None] = ContextVar(
+    "last_menu_snapshot", default=None
 )
 _SCREEN_KEYS = (
     _SCREEN_ASSISTANTS,

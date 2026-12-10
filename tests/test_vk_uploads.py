@@ -175,17 +175,22 @@ async def test_video_send_falls_back_to_doc(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_video_auth_error_falls_back_to_doc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """video.save с ключом сообщества отвечает кодом 5. Ролик уходит документом."""
+    """Код 5 запоминается: второй ролик уже не вызывает video.save."""
+    import app.vk.types as vk_types
     from app.vk.errors import VkAuthError
     from app.vk.types import Bot
+
+    calls: list[str] = []
 
     class _API:
         group_id = 1
 
         async def upload_video(self, data: bytes, filename: str) -> str:
+            calls.append("video")
             raise VkAuthError("User authorization failed", code="5", error_code=5)
 
         async def upload_doc(self, peer_id: int, data: bytes, filename: str) -> str:
+            calls.append("doc")
             assert data == b"mp4"
             assert filename == "clip.mp4"
             return "doc1_3"
@@ -202,11 +207,57 @@ async def test_video_auth_error_falls_back_to_doc(
             }
 
     monkeypatch.setattr("app.vk.uploads.VIDEO_PROCESS_PAUSE", 0)
+    monkeypatch.setattr(vk_types, "_VIDEO_SAVE_DENIED", False)
     bot = Bot(_API())  # type: ignore[arg-type]
-    sent = await bot.send_video(
-        4, type("P", (), {"data": b"mp4", "filename": "clip.mp4"})()
+    payload = type("P", (), {"data": b"mp4", "filename": "clip.mp4"})()
+    try:
+        first = await bot.send_video(4, payload)
+        second = await bot.send_video(4, payload)
+    finally:
+        monkeypatch.setattr(vk_types, "_VIDEO_SAVE_DENIED", False)
+    assert first.conversation_message_id == 1
+    assert second.conversation_message_id == 1
+    assert calls == ["video", "doc", "doc"]
+
+
+@pytest.mark.asyncio
+async def test_video_as_doc_skips_video_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import app.vk.types as vk_types
+    from app.vk.types import Bot
+
+    calls: list[str] = []
+
+    class _API:
+        group_id = 1
+
+        async def upload_video(self, data: bytes, filename: str) -> str:
+            calls.append("video")
+            return "video1_1"
+
+        async def upload_doc(self, peer_id: int, data: bytes, filename: str) -> str:
+            calls.append("doc")
+            return "doc1_4"
+
+        async def send_message(
+            self, chat_id: int, body: dict[str, object]
+        ) -> dict[str, object]:
+            return {
+                "peer_id": chat_id,
+                "message_id": 1,
+                "conversation_message_id": 1,
+                "text": "",
+            }
+
+    monkeypatch.setattr(vk_types, "_VIDEO_SAVE_DENIED", False)
+    monkeypatch.setattr(
+        "app.infra.settings.get_settings",
+        lambda: SimpleNamespace(vk_video_as_doc=True),
     )
-    assert sent.conversation_message_id == 1
+    bot = Bot(_API())  # type: ignore[arg-type]
+    await bot.send_video(4, type("P", (), {"data": b"mp4", "filename": "clip.mp4"})())
+    assert calls == ["doc"]
 
 
 @pytest.mark.asyncio

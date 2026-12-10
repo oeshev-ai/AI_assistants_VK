@@ -7,7 +7,11 @@ from app.bot.album import get_album_hub
 from app.bot.constants import (
     _KEEP_OUTGOING,
     _MENU_ANCHOR,
+    _MENU_ASSISTANTS,
+    _MENU_HELP,
+    _MENU_SETTINGS,
     _MENU_STALE,
+    _MENU_TOPICS,
     Any,
     AssistantStorage,
     Awaitable,
@@ -82,6 +86,60 @@ async def cmd_help(
             file_facts_enabled=settings.memory_file_facts_enabled,
         )
     )
+
+
+def menu_label_kind(text: str | None) -> str | None:
+    """Какая кнопка меню пришла текстом, если клиент не умеет callback.
+
+    Совпадает только сама подпись: «Настройки», «Помощь», «Персоны […]»,
+    «Темы […]». Фраза вроде «Настройки звука» остаётся сообщением в диалог.
+    """
+    cleaned = (text or "").strip()
+    if cleaned == _MENU_SETTINGS:
+        return "settings"
+    if cleaned == _MENU_HELP:
+        return "help"
+    if _bracket_label(cleaned, _MENU_ASSISTANTS):
+        return "assistants"
+    if _bracket_label(cleaned, _MENU_TOPICS):
+        return "topics"
+    return None
+
+
+def _bracket_label(text: str, title: str) -> bool:
+    prefix = f"{title} ["
+    return text.startswith(prefix) and text.endswith("]") and len(text) <= 40
+
+
+class MenuLabel:
+    """Текст — подпись кнопки главного меню, а не реплика для персоны."""
+
+    def match(self, event: object, _raw_state: str | None) -> bool:
+        return menu_label_kind(getattr(event, "text", None)) is not None
+
+
+async def on_menu_label(
+    message: Message,
+    assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
+    state: FSMContext,
+) -> None:
+    """Открывает тот же экран, что callback-кнопка меню."""
+    kind = menu_label_kind(message.text)
+    if kind == "assistants":
+        from app.bot.handlers.assistants import on_menu_assistants
+
+        await on_menu_assistants(message, assistant_storage, state)
+    elif kind == "topics":
+        from app.bot.handlers.topics import on_menu_topics
+
+        await on_menu_topics(message, topic_storage, assistant_storage, state)
+    elif kind == "settings":
+        from app.bot.handlers.settings import on_menu_settings
+
+        await on_menu_settings(message, assistant_storage, state)
+    elif kind == "help":
+        await cmd_help(message, assistant_storage, topic_storage)
 
 
 async def on_menu_help_button(

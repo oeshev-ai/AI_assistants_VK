@@ -1,14 +1,15 @@
-"""Утилиты Vision: скачивание вложений по URL и подготовка мультимодального контента."""
+"""Утилиты Vision: подготовка мультимодального контента из уже скачанных байтов.
+
+Скачивание вложения VK живёт в ``app.bot.upload_flow.download_attachment``:
+сюда попадают ``str`` (URL) только как подпись файла и ``bytes`` содержимого.
+"""
 
 from __future__ import annotations
 
 import base64
-import io
 import logging
 import math
 from typing import Any
-
-from app.vk.types import File
 
 logger = logging.getLogger("Vision")
 
@@ -27,37 +28,6 @@ class VisionError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
-
-
-async def download_telegram_file(
-    bot: Any, file_id: str | File, *, max_bytes: int | None = None
-) -> bytes:
-    """Скачивает вложение.
-
-    ``file_id`` — URL или объект ``File``. Объект нужен, когда VK отдал
-    страницу просмотра: в нём есть peer_id, cmid и doc_ref.
-    """
-    limit = MAX_IMAGE_SIZE_MB * 1024 * 1024 if max_bytes is None else max_bytes
-    buffer = io.BytesIO()
-    try:
-        await bot.download(file_id, destination=buffer, max_bytes=limit)
-    except Exception as exc:
-        code = getattr(exc, "code", "")
-        if code == "attachment.too_large":
-            limit_mb = max(1, (limit + 1024 * 1024 - 1) // (1024 * 1024))
-            raise VisionError(
-                f"Файл слишком большой. Максимум — {limit_mb} МБ."
-            ) from exc
-        if code in {"attachment.html", "attachment.broken", "attachment.truncated"}:
-            raise VisionError(
-                getattr(exc, "message", "") or "Не удалось загрузить файл"
-            ) from exc
-        logger.exception("Не удалось скачать файл")
-        raise VisionError("Не удалось загрузить файл") from exc
-    data = buffer.getvalue()
-    if not data:
-        raise VisionError("Файл пустой.")
-    return data
 
 
 def encode_image_base64(data: bytes) -> str:

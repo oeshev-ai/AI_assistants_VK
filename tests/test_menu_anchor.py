@@ -10,6 +10,7 @@ import pytest
 from app.bot.constants import (
     _CHROME_BUCKET,
     _MENU_ANCHOR,
+    _MENU_BODY,
     _MENU_STALE,
     _SCREEN_MEMORY,
     _SCREEN_SETTINGS,
@@ -158,6 +159,41 @@ async def test_keyboard_edit_uses_the_visible_message() -> None:
     assert edited is True
     assert bot.markup_edits == [(12, menu)]
     assert state.data[_MENU_ANCHOR] == 12
+
+
+@pytest.mark.asyncio
+async def test_cached_menu_body_skips_history() -> None:
+    from app.bot.ui_chrome import _try_edit_chat_keyboard
+
+    class _Quiet(_Bot):
+        def __init__(self) -> None:
+            super().__init__()
+
+            async def call(*_args: object, **_kwargs: object) -> None:
+                raise AssertionError("history")
+
+            self.client = SimpleNamespace(group_id=1, call=call)
+            self.snapshot: object = None
+
+        async def edit_message_reply_markup(
+            self,
+            *,
+            chat_id: int,
+            message_id: object,
+            reply_markup: object = None,
+            snapshot: object = None,
+        ) -> None:
+            del chat_id
+            self.markup_edits.append((message_id, reply_markup))
+            self.snapshot = snapshot
+
+    bot = _Quiet()
+    state = _State({_MENU_ANCHOR: 12, _MENU_BODY: {"text": "Ответ", "attachment": ""}})
+    menu = _menu()
+    edited = await _try_edit_chat_keyboard(_message(bot), menu, state)  # type: ignore[arg-type]
+    assert edited is True
+    assert bot.markup_edits == [(12, menu)]
+    assert bot.snapshot == {"text": "Ответ", "attachment": ""}
 
 
 @pytest.mark.asyncio

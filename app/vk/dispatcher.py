@@ -92,6 +92,7 @@ class Dispatcher:
         obj = update.get("object")
         if kind in {"message_allow", "message_deny"}:
             user_id = _allow_user(obj)
+            _note_dialog(bot, kind, user_id)
             logger.info("vk_membership", kind=kind, user_id=user_id)
             await self._dispatch(self.membership, _membership_event(kind, user_id, bot))
             return
@@ -124,17 +125,12 @@ class Dispatcher:
                 from_id=message.from_user.id,
             )
             return
-        if message.unsupported and not (
-            message.photo or message.voice or message.document
-        ):
+        processable = bool(message.photo or message.voice or message.document)
+        if message.unsupported and not processable:
             await message.answer(message.unsupported)
             return
-        if message.unsupported and message.video and not message.photo:
+        if message.unsupported and processable:
             await message.answer(message.unsupported)
-            return
-        if message.unsupported and message.audio and not message.voice:
-            await message.answer(message.unsupported)
-            return
         await self._dispatch(self.message, message)
 
     async def _dispatch(
@@ -175,6 +171,17 @@ def _message_object(obj: object) -> dict[str, Any] | None:
     if "peer_id" in obj or "from_id" in obj:
         return obj
     return None
+
+
+def _note_dialog(bot: Any, kind: str, user_id: int) -> None:
+    """``message_deny`` закрывает диалог, ``message_allow`` открывает его снова."""
+    stopped = getattr(bot, "stopped", None)
+    if not isinstance(stopped, set) or user_id <= 0:
+        return
+    if kind == "message_deny":
+        stopped.add(user_id)
+    else:
+        stopped.discard(user_id)
 
 
 def _allow_user(obj: object) -> int:

@@ -11,6 +11,7 @@ from app.bot.constants import (
     _CHROME_BUCKET,
     _KEEP_OUTGOING,
     _LAST_MENU_MESSAGE,
+    _LAST_MENU_SNAPSHOT,
     AioHttpIntegration,
     Any,
     AssistAIClient,
@@ -572,7 +573,7 @@ class _ChromeBot(Bot):
         result = await super().send_message(
             chat_id, text, reply_markup=reply_markup, **kwargs
         )
-        _note_chat_keyboard(reply_markup, result.message_id)
+        _note_chat_keyboard(reply_markup, result.message_id, text)
         if not _KEEP_OUTGOING.get() and result.message_id:
             bucket = _CHROME_BUCKET.get()
             if bucket is not None and result.message_id not in bucket:
@@ -587,12 +588,23 @@ class _ChromeBot(Bot):
         message_id: str | int,
         reply_markup: object = _REPLY_MARKUP_UNSET,
     ) -> Message:
-        return await super().edit_message_text(
+        result = await super().edit_message_text(
             text,
             chat_id=chat_id,
             message_id=message_id,
             reply_markup=reply_markup,
         )
+        if _LAST_MENU_MESSAGE.get() == message_id:
+            from app.vk.plain import to_plain
+
+            previous = _LAST_MENU_SNAPSHOT.get() or {}
+            _LAST_MENU_SNAPSHOT.set(
+                {
+                    "text": to_plain(text)[:4096],
+                    "attachment": str(previous.get("attachment") or ""),
+                }
+            )
+        return result
 
     async def _send_bytes(
         self,
@@ -616,12 +628,13 @@ class _ChromeBot(Bot):
             caption=caption,
             reply_markup=reply_markup,
         )
-        _note_chat_keyboard(reply_markup, result.message_id)
+        _note_chat_keyboard(reply_markup, result.message_id, caption or "")
         return result
 
 
-def _note_chat_keyboard(markup: object, message_id: object) -> None:
+def _note_chat_keyboard(markup: object, message_id: object, text: str = "") -> None:
     """Запоминает реплику, на которой висит клавиатура под полем ввода."""
+    from app.vk.plain import to_plain
     from app.vk.types import is_message_id
 
     holds = bool(
@@ -629,6 +642,7 @@ def _note_chat_keyboard(markup: object, message_id: object) -> None:
     )
     if holds and is_message_id(message_id):
         _LAST_MENU_MESSAGE.set(message_id)
+        _LAST_MENU_SNAPSHOT.set({"text": to_plain(text)[:4096], "attachment": ""})
 
 
 async def _poll(bot: Bot, dispatcher: Dispatcher) -> None:

@@ -22,6 +22,10 @@ from app.vk.plain import to_plain
 
 logger = structlog.get_logger("vk.types")
 
+# video.save с ключом сообщества стабильно отвечает кодом 5. После первого
+# такого отказа следующие ролики сразу уходят документом.
+_VIDEO_SAVE_DENIED = False
+
 _UNSET = object()
 _MAX_BUTTONS = 10
 _MAX_ROWS = 6
@@ -274,6 +278,7 @@ class Message(VkObject):
         video: File | None = None,
         video_note: File | None = None,
         document: File | None = None,
+        documents: list[File] | None = None,
         media_group_id: str | None = None,
         bot: Bot | None = None,
         date: object = None,
@@ -291,13 +296,16 @@ class Message(VkObject):
         self.video = video
         self.video_note = video_note
         self.document = document
+        self.documents = (
+            list(documents) if documents else ([document] if document else [])
+        )
         self.media_group_id = media_group_id
         self.bot = bot
         self.date = date
         self.conversation_message_id = (
             int(conversation_message_id)
             if isinstance(conversation_message_id, int)
-            else _positive_int(message_id)
+            else positive_int(message_id)
         )
         self.unsupported = unsupported
 
@@ -479,6 +487,7 @@ class Bot:
         try:
             raw = await self.client.send_message(int(chat_id), body)
         except VkPermissionError as exc:
+            self._remember_denied(int(chat_id), exc)
             logger.info(
                 "vk_permission_drop",
                 chat_id=chat_id,
@@ -505,7 +514,7 @@ class Bot:
             body["keyboard"] = (
                 json.dumps(attachment, ensure_ascii=False) if attachment else ""
             )
-        cmid = _positive_int(message_id)
+        cmid = positive_int(message_id)
         try:
             await self.client.edit_message(int(chat_id), cmid, body)
         except VkPermissionError as exc:
@@ -529,28 +538,37 @@ class Bot:
         chat_id: int,
         message_id: str | int,
         reply_markup: object | None = None,
-    ) -> None:
+        snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, str] | None:
         attachment = keyboard_attachment(reply_markup)
         body: dict[str, Any] = {
             "keyboard": json.dumps(attachment, ensure_ascii=False) if attachment else ""
         }
-        # messages.edit требует текст или вложение. Без них VK отклоняет
-        # смену клавиатуры, и подписи под полем ввода остаются прежними.
-        current = await self._message_by_cmid(int(chat_id), _positive_int(message_id))
-        if current is not None:
-            text = current.get("text")
-            if isinstance(text, str) and text:
-                body["text"] = text[:_EDIT_LIMIT]
-            tokens = _edit_attachment_tokens(current)
-            if tokens:
-                body["attachment"] = tokens
+        # messages.edit требует текст или вложение. Снимок из Redis позволяет
+        # не запрашивать сообщение заново на каждый клик.
+        used = _snapshot_fields(snapshot)
+        if used is None:
+            current = await self._message_by_cmid(
+                int(chat_id), positive_int(message_id)
+            )
+            used = {"text": "", "attachment": ""}
+            if current is not None:
+                text = current.get("text")
+                if isinstance(text, str):
+                    used["text"] = text[:_EDIT_LIMIT]
+                used["attachment"] = _edit_attachment_tokens(current)
+        if used["text"]:
+            body["text"] = used["text"][:_EDIT_LIMIT]
+        if used["attachment"]:
+            body["attachment"] = used["attachment"]
+        if used["text"] or used["attachment"]:
             body["keep_snippets"] = 1
         try:
-            await self.client.edit_message(
-                int(chat_id), _positive_int(message_id), body
-            )
+            await self.client.edit_message(int(chat_id), positive_int(message_id), body)
         except VkPermissionError as exc:
             logger.info("vk_permission_drop", chat_id=chat_id, error=str(exc))
+            return None
+        return used
 
     async def _message_by_cmid(self, chat_id: int, cmid: int) -> dict[str, Any] | None:
         if cmid <= 0:
@@ -570,7 +588,7 @@ class Bot:
     async def delete_message(self, *, chat_id: int, message_id: str | int) -> None:
         if not is_message_id(message_id):
             return
-        cmid = _positive_int(message_id)
+        cmid = positive_int(message_id)
         if cmid <= 0:
             return
         try:
@@ -683,15 +701,24 @@ class Bot:
     async def _video_or_doc(self, chat_id: int, data: bytes, name: str) -> str:
         import asyncio
 
+        from app.infra.settings import get_settings
         from app.vk.uploads import VIDEO_PROCESS_PAUSE
 
+        global _VIDEO_SAVE_DENIED
+        doc_name = name if name.lower().endswith(".mp4") else "video.mp4"
+        if _VIDEO_SAVE_DENIED or get_settings().vk_video_as_doc:
+            return await self.client.upload_doc(chat_id, data, doc_name)
         try:
             token = await self.client.upload_video(data, name)
             await asyncio.sleep(VIDEO_PROCESS_PAUSE)
             return token
-        except (TimeoutError, VkAuthError, VkBadRequest, VkNetworkError) as exc:
+        except VkAuthError as exc:
+            if exc.error_code == 5:
+                _VIDEO_SAVE_DENIED = True
             logger.info("vk_video_doc_fallback", chat_id=chat_id, error=str(exc))
-            doc_name = name if name.lower().endswith(".mp4") else "video.mp4"
+            return await self.client.upload_doc(chat_id, data, doc_name)
+        except (TimeoutError, VkBadRequest, VkNetworkError) as exc:
+            logger.info("vk_video_doc_fallback", chat_id=chat_id, error=str(exc))
             return await self.client.upload_doc(chat_id, data, doc_name)
 
     async def _voice_or_doc(
@@ -853,9 +880,15 @@ class Bot:
         try:
             raw = await self.client.send_message(int(chat_id), body)
         except VkPermissionError as exc:
+            self._remember_denied(int(chat_id), exc)
             logger.info("vk_permission_drop", chat_id=chat_id, error=str(exc))
             return Message(message_id="", chat=Chat(id=int(chat_id)), bot=self)
         return message_from_api(raw, self)
+
+    def _remember_denied(self, chat_id: int, exc: VkPermissionError) -> None:
+        """901: пользователю нельзя написать, пока он снова не разрешит сообщения."""
+        if exc.error_code == 901:
+            self.stopped.add(int(chat_id))
 
 
 def _voice_doc_name(name: str, data: bytes) -> str:
@@ -879,6 +912,19 @@ def _bytes_of(payload: object, fallback: str) -> tuple[bytes, str]:
     if isinstance(data, bytes):
         return data, str(name)
     raise VkBadRequest("media payload has no bytes")
+
+
+def _snapshot_fields(snapshot: dict[str, Any] | None) -> dict[str, str] | None:
+    """Текст и вложение из кэша. Пустой снимок значит «надо спросить VK»."""
+    if not isinstance(snapshot, dict):
+        return None
+    text = snapshot.get("text")
+    media = snapshot.get("attachment")
+    text_s = text[:_EDIT_LIMIT] if isinstance(text, str) else ""
+    media_s = media if isinstance(media, str) else ""
+    if not text_s and not media_s:
+        return None
+    return {"text": text_s, "attachment": media_s}
 
 
 def _edit_attachment_tokens(message: dict[str, Any]) -> str:
@@ -949,7 +995,7 @@ def latest_outgoing_cmid(raw: object, skip: set[int] | None = None) -> int | Non
     return None
 
 
-def _positive_int(value: object) -> int:
+def positive_int(value: object) -> int:
     if isinstance(value, bool):
         return 0
     if isinstance(value, int):
@@ -1198,7 +1244,7 @@ def message_from_api(raw: dict[str, Any], bot: Bot) -> Message:
     voice: File | None = None
     audio: File | None = None
     video: File | None = None
-    document: File | None = None
+    documents: list[File] = []
     unsupported: str | None = None
     for attachment in raw.get("attachments") or []:
         if not isinstance(attachment, dict):
@@ -1218,14 +1264,16 @@ def message_from_api(raw: dict[str, Any], bot: Bot) -> Message:
             doc = attachment.get("doc") or {}
             if isinstance(doc, dict):
                 title = str(doc.get("title") or "file.bin")
-                document = File(
-                    file_id=str(doc.get("url") or ""),
-                    file_name=title,
-                    file_size=doc.get("size")
-                    if isinstance(doc.get("size"), int)
-                    else None,
-                    mime_type=_mime_from_name(title),
-                    doc_ref=_doc_ref(doc),
+                documents.append(
+                    File(
+                        file_id=str(doc.get("url") or ""),
+                        file_name=title,
+                        file_size=doc.get("size")
+                        if isinstance(doc.get("size"), int)
+                        else None,
+                        mime_type=_mime_from_name(title),
+                        doc_ref=_doc_ref(doc),
+                    )
                 )
         elif kind == "audio_message":
             note = attachment.get("audio_message") or {}
@@ -1251,10 +1299,11 @@ def message_from_api(raw: dict[str, Any], bot: Bot) -> Message:
         elif kind in {"sticker", "geo", "wall", "graffiti", "link"}:
             unsupported = unsupported or _HINT_OTHER
     raw_cmid = raw.get("conversation_message_id")
-    cmid_int = raw_cmid if isinstance(raw_cmid, int) else _positive_int(raw_cmid)
-    if document is not None:
-        document.peer_id = peer_id
-        document.cmid = cmid_int or 0
+    cmid_int = raw_cmid if isinstance(raw_cmid, int) else positive_int(raw_cmid)
+    for item in documents:
+        item.peer_id = peer_id
+        item.cmid = cmid_int or 0
+    document = documents[0] if documents else None
     has_media = bool(photos or voice or video or document or audio)
     group_id = str(cmid_int) if photos and len(photos) > 1 and cmid_int else None
     return Message(
@@ -1269,6 +1318,7 @@ def message_from_api(raw: dict[str, Any], bot: Bot) -> Message:
         audio=audio,
         video=video,
         document=document,
+        documents=documents,
         media_group_id=group_id,
         bot=bot,
         unsupported=unsupported,
@@ -1287,7 +1337,7 @@ def callback_from_api(update: dict[str, Any], bot: Bot) -> CallbackQuery:
     peer_id = int(obj.get("peer_id") or 0)
     user_id = int(obj.get("user_id") or 0)
     cmid = obj.get("conversation_message_id")
-    cmid_int = int(cmid) if isinstance(cmid, int) else _positive_int(cmid)
+    cmid_int = int(cmid) if isinstance(cmid, int) else positive_int(cmid)
     message = Message(
         message_id=cmid_int or "",
         conversation_message_id=cmid_int or None,

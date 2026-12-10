@@ -23,8 +23,8 @@ def test_welcome_and_help_are_different_texts() -> None:
     assert len(welcome) < 700
     assert len(help_body) < 4096
     assert "/cancel" in help_body
-    assert "/help" in welcome
-    assert "/menu" in welcome
+    assert "/help" not in welcome
+    assert "/menu" not in welcome
     assert "Главное меню" in welcome
     assert "Главное меню" in help_body
     assert "/settings" not in welcome
@@ -223,3 +223,65 @@ async def test_cmd_start_answers_welcome(monkeypatch: pytest.MonkeyPatch) -> Non
     assert sent["text"] != help_text(False, False, False)
     assert sent["ensure_topic"] is True
     assert sent["reset"] is True
+
+
+def test_menu_label_matches_only_the_button_text() -> None:
+    from app.bot.handlers.commands import menu_label_kind
+
+    assert menu_label_kind("Настройки") == "settings"
+    assert menu_label_kind("Помощь") == "help"
+    assert menu_label_kind("Персоны [✍️ Копирайтер]") == "assistants"
+    assert menu_label_kind("Темы [Общая]") == "topics"
+    assert menu_label_kind("Настройки звука") is None
+    assert menu_label_kind("Помощь мне выбрать") is None
+    assert menu_label_kind("Темы [Общая] и ещё текст") is None
+
+
+@pytest.mark.asyncio
+async def test_menu_label_opens_the_screen_not_the_chat() -> None:
+    from app.bot.handlers.commands import on_menu_label
+    from app.bot.states import NewAssistantSG
+    from app.vk.dispatcher import Dispatcher
+    from app.vk.types import Chat, Message
+
+    dispatcher = Dispatcher()
+    _register_handlers(dispatcher)
+    names = [handler.callback.__name__ for handler in dispatcher.message.handlers]
+    assert names.index("on_menu_label") < names.index("handle_text")
+    assert names.index("on_menu_label") < names.index("sg_new_assistant_name")
+
+    menu = Message(message_id=1, chat=Chat(id=1), text="Настройки")
+    chat = Message(message_id=2, chat=Chat(id=1), text="Настройки звука")
+    wizard = NewAssistantSG.name.state
+    for event, state, expected in (
+        (menu, wizard, "on_menu_label"),
+        (chat, None, "handle_text"),
+    ):
+        chosen = ""
+        for handler in dispatcher.message.handlers:
+            matched, _extra = await handler.check(event, raw_state=state)
+            if matched:
+                chosen = handler.callback.__name__
+                break
+        assert chosen == expected
+
+    opened: list[str] = []
+
+    async def settings(*_args: object, **_kwargs: object) -> None:
+        opened.append("settings")
+
+    import app.bot.handlers.settings as settings_mod
+
+    # Импорт внутри хендлера, поэтому подмена на модуле настроек.
+    original = settings_mod.on_menu_settings
+    settings_mod.on_menu_settings = settings  # type: ignore[assignment]
+    try:
+        await on_menu_label(
+            menu,
+            assistant_storage=None,  # type: ignore[arg-type]
+            topic_storage=None,  # type: ignore[arg-type]
+            state=None,  # type: ignore[arg-type]
+        )
+    finally:
+        settings_mod.on_menu_settings = original  # type: ignore[assignment]
+    assert opened == ["settings"]

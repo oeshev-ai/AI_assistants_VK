@@ -10,7 +10,6 @@ import asyncio
 import random
 import time
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -444,29 +443,6 @@ class VkClient:
             raise VkNetworkError(str(exc)) from exc
         if total == 0:
             raise VkBadRequest("empty attachment", code="attachment.empty")
-
-    async def iter_download(
-        self, url: str, *, max_bytes: int | None = None
-    ) -> AsyncIterator[bytes]:
-        """Тот же потолок, чанки наружу. Нужен тестам стриминга."""
-        if not str(url).startswith(("http://", "https://")):
-            raise VkBadRequest("attachment url missing", code="attachment.url")
-        limit = 25 * 1024 * 1024 if max_bytes is None else int(max_bytes)
-        total = 0
-        async with self._plain.stream("GET", url) as response:
-            if response.status_code >= 400:
-                raise VkBadRequest(
-                    f"download {response.status_code}",
-                    code="attachment.download",
-                )
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > limit:
-                    raise VkBadRequest(
-                        "attachment too large",
-                        code="attachment.too_large",
-                    )
-                yield chunk
 
 
 def _send_item(raw: Any, peer_id: int) -> dict[str, Any]:

@@ -11,6 +11,10 @@ def test_plain_keeps_emoji_and_drops_markup() -> None:
     assert "🌤" in clip_max_text(text, 20)
 
 
+def test_plain_keeps_comparison_and_decodes_entities() -> None:
+    assert to_plain("x <y> z &amp; &lt;b&gt;ok&lt;/b&gt;") == "x <y> z & ok"
+
+
 def test_split_uses_plain_length() -> None:
     parts = split_max_text("**аб**в", 2)
     assert "".join(parts) == "абв"

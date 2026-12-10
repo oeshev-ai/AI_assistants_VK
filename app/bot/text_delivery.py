@@ -92,7 +92,7 @@ def _message_too_long(exc: VkBadRequest) -> bool:
 async def _send_text(message: Message, text: str) -> None:
     """Отправляет текст частями.
 
-    Кусок не длиннее MAX_TEXT_SAFE UTF-16 code units (потолок API — 4096).
+    Кусок не длиннее MAX_TEXT_SAFE символов (потолок VK — 4096).
     VkBadRequest не пробрасывается: ответ уже оплачен, а отказ
     sendMessage иначе откатывает ход.
     """
@@ -164,7 +164,7 @@ async def _answer_chunk(message: Message, chunk: str) -> bool:
         if not _message_too_long(exc):
             logger.warning("Не удалось отправить сообщение: %s", exc)
             return False
-        logger.warning("Сообщение длиннее лимита Telegram, режу повторно: %s", exc)
+        logger.warning("Сообщение длиннее лимита VK, режу повторно: %s", exc)
         return await _answer_halved(message, chunk)
 
 

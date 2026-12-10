@@ -452,6 +452,7 @@ async def _handle_one_document(
         docx_name = document.file_name or "document.docx"
         docx_mime = (document.mime_type or "").strip()
         if is_docx_document(docx_mime, docx_name):
+            from app.bot.screens.memory import save_offer_markup
             from app.memory.save_offer import offer_file_message
 
             cap = chat_document_limit(docx_mime)
@@ -476,6 +477,7 @@ async def _handle_one_document(
                 or "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 kind="docx",
                 data=docx_data,
+                markup_for=save_offer_markup,
             )
             if not saved:
                 await message.answer("Сохранить этот файл в память не получилось.")
@@ -496,6 +498,7 @@ async def _handle_one_document(
         await message.answer(f"Файл слишком большой. Максимум — {limit_mb} МБ.")
         return
     if document is not None and get_settings().memory_enabled:
+        from app.bot.screens.memory import save_offer_markup
         from app.memory.parse import is_text_document
         from app.memory.save_offer import offer_file_message
 
@@ -523,6 +526,7 @@ async def _handle_one_document(
                 mime=text_mime or "text/plain",
                 kind="text",
                 data=text_data,
+                markup_for=save_offer_markup,
             )
             if not saved:
                 await message.answer("Сохранить этот файл в память не получилось.")
@@ -594,6 +598,7 @@ async def _handle_one_document(
         user_media=user_media,
     )
     if pdf_bytes is not None:
+        from app.bot.screens.memory import save_offer_markup
         from app.memory.save_offer import offer_pdf_memory
 
         await offer_pdf_memory(
@@ -602,4 +607,5 @@ async def _handle_one_document(
             chat_id=message.chat.id,
             filename=file_name or "document.pdf",
             data=pdf_bytes,
+            markup_for=save_offer_markup,
         )

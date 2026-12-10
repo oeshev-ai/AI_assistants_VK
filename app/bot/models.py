@@ -416,9 +416,9 @@ def _optional_model(value: Any) -> str | None:
     return None
 
 
-def _page_bounds(count: int, page: int) -> tuple[int, int]:
+def _page_bounds(count: int, page: int, page_size: int = PAGE_SIZE) -> tuple[int, int]:
     """Номер страницы в допустимых пределах и общее число страниц."""
-    total = max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
+    total = max(1, (count + page_size - 1) // page_size)
     current = max(0, min(page, total - 1))
     return current, total
 

@@ -9,6 +9,8 @@ def test_deploy_pulls_arq_profile_and_ups_only_a_live_worker() -> None:
     text = Path(".github/workflows/deploy.yml").read_text(encoding="utf-8")
     assert "раскомментировать" not in text
     script = text.split("script: |", 1)[1]
+    assert "cd /home/deploy/AI_assistants_VK" in script
+    assert "AI_assistants_MAX" not in script
     assert "docker compose --profile arq pull" in script
     assert "github.event.workflow_run.head_sha" in script
     assert "APP_IMAGE=" in script

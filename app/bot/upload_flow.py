@@ -517,6 +517,7 @@ async def _process_s3_upload_session(
                 )
 
         if kind != "audio":
+            from app.bot.screens.memory import save_offer_markup
             from app.memory.save_offer import offer_file_message
 
             async def _offer(text: str, reply_markup: object | None = None) -> None:
@@ -530,6 +531,7 @@ async def _process_s3_upload_session(
                 mime="text/plain",
                 kind="transcript",
                 data=transcript_bytes,
+                markup_for=save_offer_markup,
             )
 
         # Короткая запись в историю активной темы — одним куском, под локом чата.

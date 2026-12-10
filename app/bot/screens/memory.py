@@ -12,6 +12,17 @@ from app.vk.types import InlineKeyboardButton, InlineKeyboardMarkup
 # Девять кнопок удаления — три ряда по три.
 MEMORY_PAGE_SIZE = 4
 
+
+def save_offer_markup(buttons: Sequence[tuple[str, str]]) -> InlineKeyboardMarkup:
+    """Кнопки «Сохранить в память»: подпись и callback, по одной в ряд."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=text, callback_data=data)]
+            for text, data in buttons
+        ]
+    )
+
+
 _EMPTY = (
     "Память пуста.\n\n"
     "Нажмите «Запомни», чтобы добавить фразу о себе,\n"

@@ -6,7 +6,7 @@ from app.bot import models as M
 from app.bot.constants import (
     _VOICE_MODE_LABELS,
     ASSISTANT_PRESETS,
-    PAGE_SIZE,
+    CATALOG_PAGE_SIZE,
     AssistAIClient,
     AssistantPreset,
     InlineKeyboardButton,
@@ -22,8 +22,10 @@ from app.llm.models_config import text_model_supports_vision
 
 def _presets_text(page: int = 0) -> str:
     """Текст каталога персон со страницей."""
-    current, total = M._page_bounds(len(ASSISTANT_PRESETS), page)
-    chunk = ASSISTANT_PRESETS[current * PAGE_SIZE : (current + 1) * PAGE_SIZE]
+    current, total = M._page_bounds(len(ASSISTANT_PRESETS), page, CATALOG_PAGE_SIZE)
+    chunk = ASSISTANT_PRESETS[
+        current * CATALOG_PAGE_SIZE : (current + 1) * CATALOG_PAGE_SIZE
+    ]
     lines = ["📚 Каталог персон", ""]
     for preset in chunk:
         lines.append(f"{preset.icon} {preset.name} — {preset.summary}")
@@ -34,8 +36,10 @@ def _presets_text(page: int = 0) -> str:
 
 def _presets_keyboard(page: int = 0) -> InlineKeyboardMarkup:
     """Кнопки пресетов текущей страницы."""
-    current, total = M._page_bounds(len(ASSISTANT_PRESETS), page)
-    chunk = ASSISTANT_PRESETS[current * PAGE_SIZE : (current + 1) * PAGE_SIZE]
+    current, total = M._page_bounds(len(ASSISTANT_PRESETS), page, CATALOG_PAGE_SIZE)
+    chunk = ASSISTANT_PRESETS[
+        current * CATALOG_PAGE_SIZE : (current + 1) * CATALOG_PAGE_SIZE
+    ]
     rows: list[list[InlineKeyboardButton]] = []
     for preset in chunk:
         rows.append(

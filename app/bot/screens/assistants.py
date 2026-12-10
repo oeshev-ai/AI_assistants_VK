@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.bot import models as M
 from app.bot.constants import (
-    PAGE_SIZE,
+    CATALOG_PAGE_SIZE,
     AssistantProfile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -16,7 +16,7 @@ def _assistants_text(
     profiles: list[AssistantProfile], active_id: str, page: int = 0
 ) -> str:
     """Текст экрана персон: кто активен и номер страницы. Имена только на кнопках."""
-    current, total = M._page_bounds(len(profiles), page)
+    current, total = M._page_bounds(len(profiles), page, CATALOG_PAGE_SIZE)
     active = next((item for item in profiles if item.id == active_id), None)
     active_name = persona_label(active.name, active.icon) if active is not None else "—"
     lines = [f"Активный: ✅ {active_name}"]
@@ -32,8 +32,8 @@ def _assistants_keyboard(
     profiles: list[AssistantProfile], active_id: str, page: int = 0
 ) -> InlineKeyboardMarkup:
     """Кнопки персон текущей страницы, страницы и «Готово»."""
-    current, total = M._page_bounds(len(profiles), page)
-    chunk = profiles[current * PAGE_SIZE : (current + 1) * PAGE_SIZE]
+    current, total = M._page_bounds(len(profiles), page, CATALOG_PAGE_SIZE)
+    chunk = profiles[current * CATALOG_PAGE_SIZE : (current + 1) * CATALOG_PAGE_SIZE]
     rows: list[list[InlineKeyboardButton]] = []
     for profile in chunk:
         mark = "✅ " if profile.id == active_id else ""

@@ -9,6 +9,7 @@ from zipfile import ZipFile
 import pytest
 
 from app.bot.handlers.media import handle_document
+from app.bot.screens.memory import save_offer_markup
 from app.memory.file_storage import FakeFileStorage, NewMemoryFile, bind_file_store
 from app.memory.ingest import run_ingest
 from app.memory.parse import docx_signature_matches, docx_text, is_docx_document
@@ -168,6 +169,7 @@ async def test_docx_button_and_bad_signature_never_queues(
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             kind="docx",
             data=_docx_bytes(),
+            markup_for=save_offer_markup,
         )
         assert offered is True
         button = markups[0].inline_keyboard[0][0]  # type: ignore[attr-defined]

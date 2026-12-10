@@ -54,7 +54,7 @@ jobs:
             ${{ steps.image.outputs.name }}:latest
             ${{ steps.image.outputs.name }}:${{ github.event.workflow_run.head_sha }}
 
-      # Каталог на VPS: /home/deploy/AI_assistants_MAX. Секреты: SSH_HOST, SSH_USER, SSH_PRIVATE_KEY.
+      # Каталог на VPS: /home/deploy/AI_assistants_VK. Секреты: SSH_HOST, SSH_USER, SSH_PRIVATE_KEY.
       # pull всегда с профилем arq, чтобы образ воркера не оставался старым.
       # up с профилем — только если контейнер worker уже running или restarting:
       # остановленный или ни разу не созданный воркер деплой не поднимает.
@@ -69,9 +69,9 @@ jobs:
           command_timeout: 20m
           script: |
             set -e
-            cd /home/deploy/AI_assistants_MAX
+            cd /home/deploy/AI_assistants_VK
             if [ ! -f .env ]; then
-              echo ".env нет в /home/deploy/AI_assistants_MAX. Деплой его не создаёт: там токены и бюджеты." >&2
+              echo ".env нет в /home/deploy/AI_assistants_VK. Деплой его не создаёт: там токены и бюджеты." >&2
               exit 1
             fi
             image='${{ steps.image.outputs.name }}:${{ github.event.workflow_run.head_sha }}'

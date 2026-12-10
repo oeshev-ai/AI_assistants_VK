@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 import structlog
@@ -94,6 +94,8 @@ def _purge(now: float) -> None:
 
 
 Send = Callable[..., Awaitable[object]]
+# Пары (подпись, callback). Клавиатуру собирает слой бота: память не знает VK.
+MarkupFactory = Callable[[Sequence[tuple[str, str]]], object]
 
 
 async def offer_file_message(
@@ -108,11 +110,11 @@ async def offer_file_message(
     s3_key: str | None = None,
     size_bytes: int | None = None,
     label: str = "💾 Сохранить в память",
+    markup_for: MarkupFactory,
 ) -> bool:
     """Сообщение с кнопкой. ``MEMORY_ENABLED=0`` выходит до базы и S3."""
     from app.infra.settings import get_settings
     from app.memory.file_storage import current_file_store
-    from app.vk.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     settings = get_settings()
     if not settings.memory_enabled:
@@ -139,16 +141,7 @@ async def offer_file_message(
         data=data,
         s3_key=s3_key,
     )
-    markup = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=label,
-                    callback_data=f"mem:save:{offer.token}",
-                )
-            ]
-        ]
-    )
+    markup = markup_for([(label, f"mem:save:{offer.token}")])
     try:
         await send("Можно сохранить файл в память.", reply_markup=markup)
     except Exception as exc:
@@ -163,11 +156,11 @@ async def offer_images(
     user_id: int,
     chat_id: int,
     images: list[tuple[str, str, bytes]],
+    markup_for: MarkupFactory,
 ) -> bool:
     """Кнопка на каждое фото. Пока память выключена, сообщение не отправляется."""
     from app.infra.settings import get_settings
     from app.memory.file_storage import current_file_store
-    from app.vk.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     settings = get_settings()
     if not settings.memory_enabled or not images:
@@ -198,25 +191,18 @@ async def offer_images(
         )
     if not offers:
         return False
-    rows = []
+    buttons: list[tuple[str, str]] = []
     for index, offer in enumerate(offers, start=1):
         text = (
             "💾 Сохранить в память"
             if len(offers) == 1
             else f"💾 Сохранить фото {index}"
         )
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=text,
-                    callback_data=f"mem:save:{offer.token}",
-                )
-            ]
-        )
+        buttons.append((text, f"mem:save:{offer.token}"))
     try:
         await send(
             "Можно сохранить фото в память.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            reply_markup=markup_for(buttons),
         )
     except Exception as exc:
         logger.warning("memory_offer_send_failed", error=type(exc).__name__)
@@ -231,6 +217,7 @@ async def offer_pdf_memory(
     chat_id: int,
     filename: str,
     data: bytes,
+    markup_for: MarkupFactory,
 ) -> None:
     """Текстовый PDF — как раньше. Скан — описание страниц, сверх лимита отказ."""
     from app.infra.settings import get_settings
@@ -251,6 +238,7 @@ async def offer_pdf_memory(
             mime="application/pdf",
             kind="pdf",
             data=data,
+            markup_for=markup_for,
         )
         return
     limit = get_settings().memory_vision_max_pages
@@ -272,4 +260,5 @@ async def offer_pdf_memory(
         kind="scan",
         data=data,
         label="Сохранить описание страниц",
+        markup_for=markup_for,
     )

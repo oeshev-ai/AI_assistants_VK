@@ -13,6 +13,7 @@ from app.bot.constants import (
     Awaitable,
     BaseMiddleware,
     Callable,
+    CallbackQuery,
     FSMContext,
     Message,
     TopicHistoryStorage,
@@ -81,6 +82,20 @@ async def cmd_help(
             file_facts_enabled=settings.memory_file_facts_enabled,
         )
     )
+
+
+async def on_menu_help_button(
+    query: CallbackQuery,
+    assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
+) -> None:
+    """Кнопка «Помощь» в одном ряду с «Настройки»."""
+    message = query.message
+    if not isinstance(message, Message):
+        await query.answer()
+        return
+    await query.answer()
+    await cmd_help(message, assistant_storage, topic_storage)
 
 
 async def cmd_menu(

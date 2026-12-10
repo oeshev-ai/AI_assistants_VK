@@ -55,6 +55,7 @@ from app.bot.vk_text import (
     clip_max_text,
     max_text_units,
     split_max_text,
+    to_plain,
 )
 from app.vk.errors import VkCantEditKind, VkEditTooOld, VkRetryAfter
 
@@ -295,8 +296,14 @@ async def _edit_upload_status(status: Message, text: str) -> None:
 
 
 async def _send_overflow(message: Message, text: str) -> None:
-    """Доставляет хвост ответа, который не поместился в редактируемое сообщение."""
-    head = clip_max_text(text, MAX_TEXT_SAFE)
-    rest = text[len(head) :]
+    """Доставляет хвост ответа, который не поместился в редактируемое сообщение.
+
+    Срез идёт по плоскому тексту: ``**`` и ссылки короче исходной строки,
+    и ``text[len(head):]`` иначе отправлял окончание ответа отдельным сообщением.
+    """
+    plain = to_plain(text)
+    if len(plain) <= MAX_TEXT_SAFE:
+        return
+    rest = plain[MAX_TEXT_SAFE:]
     if rest.strip():
         await _deliver_text(message, rest)

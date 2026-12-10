@@ -42,6 +42,10 @@ async def download_telegram_file(
             raise VisionError(
                 f"Файл слишком большой. Максимум — {limit_mb} МБ."
             ) from exc
+        if code in {"attachment.html", "attachment.broken", "attachment.truncated"}:
+            raise VisionError(
+                getattr(exc, "message", "") or "Не удалось загрузить файл"
+            ) from exc
         logger.exception("Не удалось скачать файл")
         raise VisionError("Не удалось загрузить файл") from exc
     data = buffer.getvalue()

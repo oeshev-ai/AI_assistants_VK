@@ -187,14 +187,26 @@ async def test_reply_does_not_pin_the_menu(
     assert calls == []
 
 
+@pytest.mark.asyncio
+async def test_kept_keyboard_message_becomes_the_anchor() -> None:
+    from app.bot.constants import _LAST_MENU_MESSAGE
+
+    state = _fsm()
+
+    async def ok(_event: object, _data: dict[str, Any]) -> None:
+        _LAST_MENU_MESSAGE.set(42)
+
+    message = Message(message_id="user.1", chat=Chat(id=7), text="привет")
+    await _CleanChat()(ok, message, {"state": state})
+    assert (await state.get_data())[_MENU_ANCHOR] == 42
+
+
 def test_reply_menu_has_personas_topics_and_settings() -> None:
     menu = _reply_menu("Стандартный", "Общая")
-    labels = [row[0].text for row in menu.inline_keyboard]
-    payloads = [row[0].callback_data for row in menu.inline_keyboard]
-    assert labels[0].startswith("Персоны [")
-    assert labels[1].startswith("Темы [")
-    assert labels[2] == "Настройки"
-    assert payloads == ["menu:assistants", "menu:topics", "menu:settings"]
+    assert menu.inline_keyboard[0][0].text.startswith("Персоны [")
+    assert menu.inline_keyboard[1][0].text.startswith("Темы [")
+    last = [(button.text, button.callback_data) for button in menu.inline_keyboard[2]]
+    assert last == [("Настройки", "menu:settings"), ("Помощь", "menu:help")]
     assert menu.persistent is True
 
 

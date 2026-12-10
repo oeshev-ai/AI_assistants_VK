@@ -6,6 +6,7 @@ from app.bot.constants import (
     _ASPECT_IMAGE_SIZES,
     _BANANA_IMAGE_SIZES,
     _MENU_ASSISTANTS,
+    _MENU_HELP,
     _MENU_SETTINGS,
     _MENU_TOPICS,
     _OPENAI_IMAGE_SIZES,
@@ -116,7 +117,7 @@ def _topic_display_name(name: str) -> str:
 
 
 def _reply_menu(assistant_name: str, topic_name: str) -> InlineKeyboardMarkup:
-    """Персоны, темы и настройки. Клавиатура чата VK, под полем ввода."""
+    """Персоны, темы, затем настройки и помощь в одном ряду."""
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(
@@ -130,15 +131,17 @@ def _reply_menu(assistant_name: str, topic_name: str) -> InlineKeyboardMarkup:
                 callback_data="menu:topics",
             )
         ],
-    ]
-    rows.append(
         [
             InlineKeyboardButton(
                 text=_MENU_SETTINGS,
                 callback_data="menu:settings",
-            )
-        ]
-    )
+            ),
+            InlineKeyboardButton(
+                text=_MENU_HELP,
+                callback_data="menu:help",
+            ),
+        ],
+    ]
     return InlineKeyboardMarkup(inline_keyboard=rows, persistent=True)
 
 

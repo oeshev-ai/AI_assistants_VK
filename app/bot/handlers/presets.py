@@ -23,6 +23,7 @@ from app.bot.constants import (
     persona_label,
     preset_profile,
 )
+from app.bot.selection_notice import send_active_selection
 from app.storage.assistant_presets import AssistantPreset
 from app.storage.assistant_storage import AssistantProfile
 
@@ -247,6 +248,9 @@ async def on_preset_apply(
     await R._close_screen(message, state, _SCREEN_PRESETS)
     label = persona_label(profile.name, profile.icon)
     await message.answer(f"✅ Персона «{label}» создана и активна.")
+    await send_active_selection(
+        message, assistant_storage, topic_storage, profile.id, state
+    )
     logger.info(
         "preset_applied",
         chat_id=chat_id,

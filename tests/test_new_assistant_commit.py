@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.bot.constants import _MENU_ANCHOR
 from app.bot.handlers.assistants import on_asst_new_commit
 from app.bot.states import NewAssistantSG
 from app.storage.assistant_storage import (
@@ -15,6 +16,7 @@ from app.storage.assistant_storage import (
     AssistantStorageError,
     InMemoryAssistantStorage,
 )
+from app.storage.topic_history import InMemoryTopicStorage
 
 
 class _State:
@@ -24,6 +26,7 @@ class _State:
             "flow_name": "Алиса",
             "flow_prompt": "Ты внимательный собеседник.",
             "flow_icon": "🧓",
+            _MENU_ANCHOR: "menu.1",
         }
 
     async def get_state(self) -> str | None:
@@ -74,17 +77,35 @@ async def test_commit_retries_same_id_when_activation_fails(
     monkeypatch.setattr(runtime, "_cleanup_wizard_ui", AsyncMock())
     monkeypatch.setattr(runtime, "_open_settings", AsyncMock())
 
+    class _MenuBot:
+        def __init__(self) -> None:
+            self.markups: list[object] = []
+
+        async def edit_message_reply_markup(
+            self,
+            *,
+            chat_id: int,
+            message_id: str | int,
+            reply_markup: object | None = None,
+        ) -> None:
+            del chat_id, message_id
+            self.markups.append(reply_markup)
+
+    menu_bot = _MenuBot()
     message = SimpleNamespace(
         chat=SimpleNamespace(id=chat_id),
         message_id=10,
         answer=AsyncMock(),
         edit_text=AsyncMock(),
+        bot=menu_bot,
     )
     query = SimpleNamespace(message=message, answer=AsyncMock())
+    topics = InMemoryTopicStorage()
 
     await on_asst_new_commit(
         query,  # type: ignore[arg-type]
         assistant_storage=storage,
+        topic_storage=topics,
         state=state,  # type: ignore[arg-type]
     )
     saved = _custom_ids(await storage.list_assistants(chat_id))
@@ -101,6 +122,7 @@ async def test_commit_retries_same_id_when_activation_fails(
     await on_asst_new_commit(
         query,  # type: ignore[arg-type]
         assistant_storage=storage,
+        topic_storage=topics,
         state=state,  # type: ignore[arg-type]
     )
     assert _custom_ids(await storage.list_assistants(chat_id)) == saved
@@ -108,3 +130,6 @@ async def test_commit_retries_same_id_when_activation_fails(
     assert active is not None
     assert active.id == saved[0]
     reset_flow.assert_awaited()
+    assert menu_bot.markups
+    label = menu_bot.markups[-1].inline_keyboard[0][0].text  # type: ignore[attr-defined]
+    assert "Алиса" in label

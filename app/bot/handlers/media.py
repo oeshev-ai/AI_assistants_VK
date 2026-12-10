@@ -345,7 +345,7 @@ async def handle_document(
                 return
             try:
                 data = await download_telegram_file(
-                    bot, document.file_id, max_bytes=_pull_limit_bytes()
+                    bot, document, max_bytes=_pull_limit_bytes()
                 )
             except VisionError as exc:
                 if "слишком большой" in exc.message.casefold():
@@ -367,6 +367,7 @@ async def handle_document(
                 name=file_name,
                 mime=mime or "unknown",
                 size=len(data),
+                declared=document.file_size,
             )
             await R._process_attached_media(
                 message,

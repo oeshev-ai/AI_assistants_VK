@@ -199,6 +199,9 @@ async def _process_user_message_locked(
     note_active_user(user_id)
     # Intentionally omit MAX user/chat IDs from Sentry (send_default_pii=False).
     media_token = set_user_media(user_media or [])
+    from app.media.media_tools import remember_recent_media
+
+    remember_recent_media(chat_id, user_id, user_media or [])
     upload_ctx_token = set_upload_request_context(
         UploadRequestContext(chat_id=chat_id, user_id=user_id)
     )

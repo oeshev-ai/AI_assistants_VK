@@ -78,7 +78,7 @@ async def on_asst_use(
     topic_storage: TopicHistoryStorage,
     state: FSMContext,
 ) -> None:
-    """Делает выбранную персону активной, пишет это в чат и убирает экран."""
+    """Делает выбранную персону активной и убирает экран."""
     message = R._query_message(query)
     if message is None:
         await query.answer()
@@ -538,6 +538,7 @@ async def on_asst_new_image(
 async def on_asst_new_commit(
     query: CallbackQuery,
     assistant_storage: AssistantStorage,
+    topic_storage: TopicHistoryStorage,
     state: FSMContext,
 ) -> None:
     """Сохраняет персону и делает её активной. Повтор «Готово» пишет тот же id."""
@@ -597,6 +598,9 @@ async def on_asst_new_commit(
     text, markup = screens._settings_hub_view(profile)
     await R._edit_inline(message, text, markup)
     await state.update_data({_SCREEN_SETTINGS: message.message_id})
+    await send_active_selection(
+        message, assistant_storage, topic_storage, profile.id, state
+    )
 
 
 async def on_asst_icon_menu(

@@ -31,6 +31,15 @@ from app.vk.sslutil import api_ssl_context
 logger = structlog.get_logger("vk.client")
 
 API_BASE = "https://api.vk.com/method"
+# Без браузерного агента userapi часто отдаёт HTML вместо файла.
+_DOWNLOAD_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "*/*",
+}
 _DEFAULT_RPS = 20.0
 _MAX_ATTEMPTS = 5
 _BACKOFF_CAP = 8.0
@@ -401,7 +410,9 @@ class VkClient:
             raise VkBadRequest("download limit invalid", code="attachment.limit")
         total = 0
         try:
-            async with self._plain.stream("GET", url) as response:
+            async with self._plain.stream(
+                "GET", url, headers=_DOWNLOAD_HEADERS
+            ) as response:
                 if response.status_code >= 400:
                     raise VkBadRequest(
                         f"download {response.status_code}",

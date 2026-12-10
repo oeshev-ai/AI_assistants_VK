@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from typing import Any, TypeGuard
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import structlog
 
@@ -80,6 +82,9 @@ class File:
         width: int | None = None,
         height: int | None = None,
         length: int | None = None,
+        doc_ref: str = "",
+        peer_id: int = 0,
+        cmid: int = 0,
     ) -> None:
         self.file_id = file_id
         self.file_unique_id = file_unique_id
@@ -90,6 +95,10 @@ class File:
         self.width = width
         self.height = height
         self.length = length
+        # ``owner_id_id`` или с access_key: запасной путь через docs.getById.
+        self.doc_ref = doc_ref
+        self.peer_id = int(peer_id or 0)
+        self.cmid = int(cmid or 0)
 
 
 class BufferedInputFile:
@@ -661,6 +670,7 @@ class Bot:
     async def _voice_or_doc(
         self, chat_id: int, data: bytes, name: str, caption: str | None
     ) -> tuple[str, str | None]:
+        opus: bytes | None = None
         try:
             from app.media.media_utils import to_opus_ogg
 
@@ -669,8 +679,9 @@ class Bot:
             return token, caption
         except Exception as exc:
             logger.info("vk_voice_doc_fallback", chat_id=chat_id, error=str(exc))
-            fallback = name if name.lower().endswith(".mp3") else "voice.mp3"
-            token = await self.client.upload_doc(chat_id, data, fallback)
+            payload = opus if opus else data
+            fallback = _voice_doc_name(name, payload)
+            token = await self.client.upload_doc(chat_id, payload, fallback)
             note = "Голос не удалось отправить записью, файл ниже."
             return token, note if not caption else f"{note}\n{caption}"
 
@@ -689,8 +700,86 @@ class Bot:
         if limit is None and isinstance(known, int) and known > 0:
             limit = known
         buffer = destination if destination is not None else io.BytesIO()
-        await self.client.download(file_id, buffer, max_bytes=limit)
-        return buffer
+        queue: list[str] = []
+        seen: set[str] = set()
+        asked_api = False
+        last = "html"
+
+        def push(url: str) -> None:
+            cleaned = _force_download_url(url)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                queue.append(cleaned)
+
+        push(file_id)
+        while queue:
+            url = queue.pop(0)
+            buffer.seek(0)
+            buffer.truncate(0)
+            try:
+                await self.client.download(url, buffer, max_bytes=limit)
+            except VkBadRequest as exc:
+                if exc.code in {
+                    "attachment.too_large",
+                    "attachment.url",
+                    "attachment.limit",
+                }:
+                    raise
+                logger.info("vk_doc_download_skipped", code=exc.code)
+                continue
+            data = buffer.getvalue()
+            problem = _payload_problem(data, file)
+            if not problem:
+                if url != _force_download_url(file_id):
+                    logger.info("vk_doc_redownload", host=urlparse(url).netloc)
+                return buffer
+            last = problem
+            if problem == "html":
+                for extra in _cdn_urls(data):
+                    push(extra)
+            if not asked_api:
+                asked_api = True
+                for extra in await self._api_doc_urls(file):
+                    push(extra)
+        code = last if last in _PAYLOAD_TEXT else "html"
+        raise VkBadRequest(_PAYLOAD_TEXT[code], code=f"attachment.{code}")
+
+    async def _api_doc_urls(self, file: object) -> list[str]:
+        """Прямые ссылки: сначала из сообщения, потом docs.getById.
+
+        У ключа сообщества часто нет права docs, а messages — есть.
+        """
+        urls: list[str] = []
+        peer = int(getattr(file, "peer_id", 0) or 0)
+        cmid = int(getattr(file, "cmid", 0) or 0)
+        if peer and cmid:
+            try:
+                raw = await self.client.call(
+                    "messages.getByConversationMessageId",
+                    peer_id=peer,
+                    conversation_message_ids=str(cmid),
+                    group_id=getattr(self.client, "group_id", None) or None,
+                )
+            except (VkBadRequest, VkNetworkError, VkPermissionError) as exc:
+                logger.info("vk_doc_message_refresh_failed", error=str(exc))
+            else:
+                urls.extend(_doc_urls_from_messages(raw, file))
+        ref = str(getattr(file, "doc_ref", "") or "")
+        if ref:
+            fresh = await self._fresh_doc_url(ref)
+            if fresh:
+                urls.append(fresh)
+        return urls
+
+    async def _fresh_doc_url(self, ref: str) -> str:
+        try:
+            raw = await self.client.call("docs.getById", docs=ref)
+        except (VkBadRequest, VkNetworkError, VkPermissionError) as exc:
+            logger.info("vk_doc_refresh_failed", error=str(exc))
+            return ""
+        if isinstance(raw, list) and raw and isinstance(raw[0], dict):
+            return str(raw[0].get("url") or "")
+        return ""
 
     async def set_my_commands(self, commands: list[BotCommand]) -> None:
         """У VK нет меню команд. Вызов ничего не отправляет."""
@@ -742,6 +831,19 @@ class Bot:
         return message_from_api(raw, self)
 
 
+def _voice_doc_name(name: str, data: bytes) -> str:
+    """Имя файла, если голосовое не удалось отправить пузырём.
+
+    OGG Opus нельзя называть ``.mp3``: сервер загрузки отвечает ``wrong_music_file``.
+    """
+    lowered = (name or "").lower()
+    if data.startswith(b"OggS") or lowered.endswith((".ogg", ".opus")):
+        return "voice.ogg"
+    if lowered.endswith(".mp3") or data.startswith(b"ID3"):
+        return name if lowered.endswith(".mp3") else "voice.mp3"
+    return name or "voice.bin"
+
+
 def _bytes_of(payload: object, fallback: str) -> tuple[bytes, str]:
     if isinstance(payload, BufferedInputFile):
         return payload.data, payload.filename or fallback
@@ -778,6 +880,124 @@ def _user(raw: object) -> User | None:
     )
 
 
+_PAYLOAD_TEXT = {
+    "html": "VK отдал страницу вместо файла. Пришлите видео ещё раз.",
+    "truncated": "Файл скачался не целиком. Пришлите его ещё раз.",
+    "broken": "Файл MP4 повреждён: нет заголовка. Пришлите его ещё раз.",
+}
+
+
+def _doc_ref(doc: dict[str, Any]) -> str:
+    owner = doc.get("owner_id")
+    media = doc.get("id")
+    if isinstance(owner, bool) or isinstance(media, bool):
+        return ""
+    if not isinstance(owner, int) or not isinstance(media, int):
+        return ""
+    ref = f"{int(owner)}_{int(media)}"
+    key = doc.get("access_key")
+    if isinstance(key, str) and key.strip():
+        return f"{ref}_{key.strip()}"
+    return ref
+
+
+def _payload_problem(data: bytes, file: object) -> str:
+    """Пустая строка, если байты похожи на запрошенный файл."""
+    if _looks_like_html(data):
+        return "html"
+    declared = getattr(file, "file_size", None)
+    if (
+        isinstance(declared, int)
+        and declared > len(data) + 4096
+        and len(data) < int(declared * 0.9)
+    ):
+        return "truncated"
+    name = str(getattr(file, "file_name", "") or "").lower()
+    if name.endswith((".mp4", ".m4v", ".mov", ".m4a", ".3gp")) and (
+        b"ftyp" not in data[:64]
+    ):
+        return "broken"
+    return ""
+
+
+def _looks_like_html(data: bytes) -> bool:
+    head = data[:256].lstrip().lower()
+    return head.startswith((b"<html", b"<!doctype", b"<head", b"<body"))
+
+
+def _force_download_url(url: str) -> str:
+    """Страница vk.com/doc без ``dl=1`` — просмотрщик, не файл."""
+    raw = (url or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return ""
+    parts = urlparse(raw)
+    host = parts.netloc.lower()
+    if host not in {"vk.com", "m.vk.com", "vk.ru", "m.vk.ru"}:
+        return raw
+    if not parts.path.startswith("/doc"):
+        return raw
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query["dl"] = "1"
+    return urlunparse(parts._replace(query=urlencode(query)))
+
+
+_CDN_SUFFIXES = (
+    "userapi.com",
+    "vkuser.net",
+    "vkuservideo.net",
+    "vkuseraudio.net",
+)
+_CDN_URL = re.compile(r"https://[^\s\"'<>\\]+")
+
+
+def _cdn_urls(data: bytes) -> list[str]:
+    """Прямые адреса из HTML просмотрщика VK."""
+    text = data.decode("utf-8", errors="ignore").replace("\\/", "/")
+    text = text.replace("\\u0026", "&")
+    found: list[str] = []
+    for match in _CDN_URL.findall(text):
+        host = urlparse(match).netloc.lower()
+        if not any(
+            host == suffix or host.endswith("." + suffix) for suffix in _CDN_SUFFIXES
+        ):
+            continue
+        if match not in found:
+            found.append(match)
+        if len(found) >= 5:
+            break
+    return found
+
+
+def _doc_urls_from_messages(raw: object, file: object) -> list[str]:
+    items = raw.get("items") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return []
+    wanted = str(getattr(file, "file_name", "") or "")
+    matched: list[str] = []
+    rest: list[str] = []
+    for item in items:
+        message = item
+        if isinstance(item, dict) and isinstance(item.get("message"), dict):
+            message = item["message"]
+        if not isinstance(message, dict):
+            continue
+        for attachment in message.get("attachments") or []:
+            if not isinstance(attachment, dict) or attachment.get("type") != "doc":
+                continue
+            doc = attachment.get("doc")
+            if not isinstance(doc, dict):
+                continue
+            url = str(doc.get("url") or "")
+            if not url:
+                continue
+            title = str(doc.get("title") or "")
+            if wanted and title == wanted:
+                matched.append(url)
+            else:
+                rest.append(url)
+    return matched or rest
+
+
 def _file(raw: object) -> File | None:
     if isinstance(raw, File):
         return raw
@@ -790,6 +1010,7 @@ def _file(raw: object) -> File | None:
         file_unique_id=str(raw.get("file_unique_id") or ""),
         file_size=int(size) if isinstance(size, int) else None,
         file_name=raw.get("file_name") or raw.get("filename"),
+        doc_ref=str(raw.get("doc_ref") or ""),
         mime_type=raw.get("mime_type"),
         duration=raw.get("duration") if isinstance(raw.get("duration"), int) else None,
         width=raw.get("width") if isinstance(raw.get("width"), int) else None,
@@ -909,6 +1130,7 @@ def message_from_api(raw: dict[str, Any], bot: Bot) -> Message:
                     if isinstance(doc.get("size"), int)
                     else None,
                     mime_type=_mime_from_name(title),
+                    doc_ref=_doc_ref(doc),
                 )
         elif kind == "audio_message":
             note = attachment.get("audio_message") or {}
@@ -935,6 +1157,9 @@ def message_from_api(raw: dict[str, Any], bot: Bot) -> Message:
             unsupported = unsupported or _HINT_OTHER
     raw_cmid = raw.get("conversation_message_id")
     cmid_int = raw_cmid if isinstance(raw_cmid, int) else _positive_int(raw_cmid)
+    if document is not None:
+        document.peer_id = peer_id
+        document.cmid = cmid_int or 0
     has_media = bool(photos or voice or video or document or audio)
     group_id = str(cmid_int) if photos and len(photos) > 1 and cmid_int else None
     return Message(

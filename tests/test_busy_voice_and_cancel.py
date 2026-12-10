@@ -221,6 +221,59 @@ async def test_long_voice_transcript_is_rejected(
 
 
 @pytest.mark.asyncio
+async def test_voice_does_not_offer_memory_save(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.bot.handlers.chat as chat
+    import app.bot.runtime as runtime
+    from app.llm.media_api import TranscriptionResult
+
+    answers: list[str] = []
+    processed: list[str] = []
+
+    async def process(*_args: Any, **kwargs: Any) -> None:
+        processed.append(kwargs["user_text"])
+
+    monkeypatch.setattr(
+        chat.rate_limiter, "check_text_limit", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(chat.cost_tracker, "check_budget", AsyncMock())
+    monkeypatch.setattr(chat.cost_tracker, "record", AsyncMock())
+    monkeypatch.setattr(chat.cost_tracker, "release_reservation", AsyncMock())
+    monkeypatch.setattr(
+        chat.job_queue,
+        "transcribe_audio",
+        AsyncMock(return_value=TranscriptionResult(text="привет")),
+    )
+    monkeypatch.setattr(
+        runtime, "_download_voice", AsyncMock(return_value=(b"ogg", "voice.ogg"))
+    )
+    monkeypatch.setattr(runtime, "_active_profile", AsyncMock())
+    monkeypatch.setattr(runtime, "_edit_stream", AsyncMock(return_value=""))
+    monkeypatch.setattr(runtime, "_append_chrome", AsyncMock())
+    monkeypatch.setattr(runtime, "_process_user_message", process)
+
+    class _Message:
+        voice = SimpleNamespace(duration=4, file_size=1000)
+        chat = SimpleNamespace(id=1)
+        from_user = SimpleNamespace(id=2)
+
+        async def answer(self, text: str, **_kwargs: Any) -> Any:
+            answers.append(text)
+            return SimpleNamespace(message_id=3)
+
+    await handle_voice(
+        _Message(),  # type: ignore[arg-type]
+        assistant=cast(Any, SimpleNamespace()),
+        topic_storage=cast(Any, SimpleNamespace()),
+        assistant_storage=cast(Any, SimpleNamespace()),
+        state=_State(None),  # type: ignore[arg-type]
+    )
+    assert processed == ["привет"]
+    assert not any("память" in text.casefold() for text in answers)
+
+
+@pytest.mark.asyncio
 async def test_cancel_clears_pending_for_all_personas(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

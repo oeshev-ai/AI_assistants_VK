@@ -7,6 +7,7 @@ from app.bot.constants import (
     _CHROME_BUCKET,
     _FLOW_KEYS,
     _KEEP_OUTGOING,
+    _LAST_MENU_MESSAGE,
     _MENU_ANCHOR,
     _MENU_STALE,
     _SCREEN_KEYS,
@@ -296,6 +297,7 @@ class _CleanChat(BaseMiddleware):
         state = data.get("state")
         bucket: list[MessageId] = []
         token = _CHROME_BUCKET.set(bucket)
+        menu_token = _LAST_MENU_MESSAGE.set(None)
         try:
             if isinstance(event, Message) and isinstance(state, FSMContext):
                 current = await state.get_state()
@@ -317,6 +319,10 @@ class _CleanChat(BaseMiddleware):
                 await _sweep_chrome(event, state)
             return await handler(event, data)
         finally:
+            menu_id = _LAST_MENU_MESSAGE.get()
+            _LAST_MENU_MESSAGE.reset(menu_token)
+            if isinstance(state, FSMContext) and is_message_id(menu_id):
+                await state.update_data({_MENU_ANCHOR: menu_id})
             if isinstance(state, FSMContext):
                 await _append_chrome(state, bucket)
             _CHROME_BUCKET.reset(token)

@@ -24,9 +24,11 @@ def _saved_object(raw: Any) -> dict[str, Any]:
     if isinstance(raw, list) and raw and isinstance(raw[0], dict):
         return raw[0]
     if isinstance(raw, dict):
-        nested = raw.get("doc") or raw.get("video") or raw.get("photo")
-        if isinstance(nested, dict):
-            return nested
+        # docs.save кладёт голосовое в audio_message, обычный файл — в doc.
+        for key in ("audio_message", "doc", "graffiti", "video", "photo"):
+            nested = raw.get(key)
+            if isinstance(nested, dict):
+                return nested
         return raw
     raise VkBadRequest("save response is empty", code="upload.save")
 

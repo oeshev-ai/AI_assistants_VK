@@ -46,6 +46,7 @@ from app.bot.handlers.commands import (
     cmd_cancel,
     cmd_help,
     cmd_menu,
+    on_menu_help_button,
     cmd_start,
     cmd_unknown,
 )
@@ -151,7 +152,7 @@ async def _log_membership(message: object) -> None:
 def _register_handlers(dispatcher: Dispatcher) -> None:
     """Команды /start, /help, /menu, /cancel.
 
-    «Персоны», «Темы» и «Настройки» — кнопки главного меню /menu. Остальное — inline.
+    «Персоны», «Темы», «Настройки» и «Помощь» — кнопки главного меню. Остальное — inline.
     Любой некомандный текст ловит ``F.text``.
     """
     dispatcher.membership.register(_log_membership)
@@ -171,6 +172,7 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.callback_query.register(
         on_menu_settings_button, F.data == "menu:settings"
     )
+    dispatcher.callback_query.register(on_menu_help_button, F.data == "menu:help")
     dispatcher.callback_query.register(on_menu_memory, F.data == "menu:memory")
     dispatcher.callback_query.register(on_memory_page, F.data.startswith("mem:page:"))
     dispatcher.callback_query.register(

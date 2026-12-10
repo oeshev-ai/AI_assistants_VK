@@ -98,6 +98,33 @@ async def test_empty_photo_upload_is_rejected() -> None:
 
 
 @pytest.mark.asyncio
+async def test_audio_message_save_reads_nested_id() -> None:
+    """docs.save для голоса кладёт id внутрь audio_message, не в корень."""
+
+    class _Voice(_Client):
+        async def call(self, method: str, **params: Any) -> Any:
+            self.calls.append((method, params))
+            if method == "docs.getMessagesUploadServer":
+                assert params["type"] == "audio_message"
+                return {"upload_url": "https://upload.example/voice"}
+            if method == "docs.save":
+                return {
+                    "type": "audio_message",
+                    "audio_message": {
+                        "owner_id": 63603621,
+                        "id": 42,
+                        "access_key": "key",
+                    },
+                }
+            return {}
+
+    token = await upload_doc(
+        _Voice([]), 63603621, b"OggSopus", "voice.ogg", kind="audio_message"
+    )
+    assert token == "doc63603621_42_key"
+
+
+@pytest.mark.asyncio
 async def test_doc_and_video_ids() -> None:
     client = _Client([])
     doc = await upload_doc(client, 5, b"pdf", "a.pdf", kind="doc")
@@ -142,3 +169,45 @@ async def test_video_send_falls_back_to_doc(monkeypatch: pytest.MonkeyPatch) -> 
         4, type("P", (), {"data": b"mp4", "filename": "a.mp4"})()
     )
     assert sent.conversation_message_id == 1
+
+
+@pytest.mark.asyncio
+async def test_voice_fallback_keeps_ogg_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.vk.errors import VkBadRequest
+    from app.vk.types import Bot
+
+    seen: dict[str, object] = {}
+
+    class _API:
+        group_id = 1
+
+        async def upload_audio_message(
+            self, peer_id: int, data: bytes, filename: str
+        ) -> str:
+            raise VkBadRequest("save response has no id", code="upload.save")
+
+        async def upload_doc(self, peer_id: int, data: bytes, filename: str) -> str:
+            seen["filename"] = filename
+            seen["data"] = data
+            return "doc1_9"
+
+        async def send_message(
+            self, chat_id: int, body: dict[str, object]
+        ) -> dict[str, object]:
+            assert body["attachment"] == "doc1_9"
+            return {
+                "peer_id": chat_id,
+                "message_id": 1,
+                "conversation_message_id": 1,
+                "text": str(body.get("message") or ""),
+            }
+
+    async def _ogg(data: bytes) -> bytes:
+        return b"OggS" + data
+
+    monkeypatch.setattr("app.media.media_utils.to_opus_ogg", _ogg)
+    bot = Bot(_API())  # type: ignore[arg-type]
+    sent = await bot.send_voice(4, type("P", (), {"data": b"raw", "filename": "answer.ogg"})())
+    assert sent.conversation_message_id == 1
+    assert seen["filename"] == "voice.ogg"
+    assert seen["data"] == b"OggSraw"

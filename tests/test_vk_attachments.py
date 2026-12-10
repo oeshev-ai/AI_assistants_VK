@@ -60,6 +60,7 @@ def test_photo_doc_and_voice() -> None:
     assert message.photo is not None
     assert message.photo[0].file_id == "https://cdn/w.jpg"
     assert message.document is not None and message.document.file_size == 40
+    assert message.document.doc_ref == ""
     assert message.voice is not None and message.voice.duration == 4
     assert message.caption == "смотри"
 

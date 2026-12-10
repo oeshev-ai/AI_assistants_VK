@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 
 from app.bot.constants import help_text, welcome_text
-from app.bot.handlers.commands import cmd_help, cmd_start
+from app.vk.types import Chat, Message
+from app.bot.handlers.commands import cmd_help, cmd_start, on_menu_help_button
 from app.bot.handlers.register import _register_handlers
 from app.bot.screens.memory import _EMPTY
 from app.bot.vk_text import MAX_TEXT_SAFE
@@ -36,6 +37,11 @@ def test_welcome_and_help_are_different_texts() -> None:
     assert "Команды учить не надо" in help_body
     assert "DOCX" in help_body
     assert "сканы" in help_body
+    assert "WAV, M4A, OGG, AAC, FLAC, OPUS" in help_body
+    assert "MP3 этот чат не принимает" in help_body
+    assert "само не остаётся" not in help_body
+    assert "«Настройки» и «Помощь»" in help_body
+    assert "настройки и помощь" in welcome
 
 
 def test_help_omits_memory_and_search_when_disabled() -> None:
@@ -141,6 +147,50 @@ async def test_cmd_help_answers_help_without_new_topic(
     assert sent["markup"] is None
     assert sent["ensure_topic"] is False
     assert sent["menu_args"][0] == 4
+
+
+@pytest.mark.asyncio
+async def test_help_button_sends_the_same_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: dict[str, Any] = {}
+
+    async def menu(*_args: object, **kwargs: object) -> str:
+        sent["ensure_topic"] = kwargs.get("ensure_topic", False)
+        return "menu"
+
+    class _Message(Message):
+        def __init__(self) -> None:
+            super().__init__(message_id="1", chat=Chat(id=4))
+
+        async def answer(self, text: str, reply_markup: object = None) -> None:  # type: ignore[override]
+            sent["text"] = text
+            sent["markup"] = reply_markup
+
+    class _Query:
+        def __init__(self) -> None:
+            self.message = _Message()
+            self.answered = False
+
+        async def answer(
+            self, text: str | None = None, show_alert: bool = False
+        ) -> None:
+            del text, show_alert
+            self.answered = True
+
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("MEMORY_ENABLED", raising=False)
+    monkeypatch.setattr("app.bot.handlers.commands.R._menu_for", menu)
+    query = _Query()
+    await on_menu_help_button(
+        query,  # type: ignore[arg-type]
+        assistant_storage=None,  # type: ignore[arg-type]
+        topic_storage=None,  # type: ignore[arg-type]
+    )
+    assert query.answered is True
+    assert sent["text"] == help_text(False, False, False)
+    assert sent["markup"] is None
+    assert sent["ensure_topic"] is False
 
 
 @pytest.mark.asyncio

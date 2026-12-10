@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, Literal, Self
@@ -103,6 +104,68 @@ def reset_user_media(token: Token[list[UserMedia] | None]) -> None:
 
 def get_user_media() -> list[UserMedia]:
     return list(_REQUEST_USER_MEDIA.get() or [])
+
+
+# Следующая реплика («речь в текст») приходит уже без байтов файла.
+_RECENT_MEDIA_TTL_SEC = 15 * 60
+_RECENT_MEDIA: dict[tuple[int, int], tuple[UserMedia, float]] = {}
+
+
+def remember_recent_media(
+    chat_id: int,
+    user_id: int,
+    items: list[UserMedia],
+    *,
+    now: float | None = None,
+) -> None:
+    """Запоминает последнее аудио или видео чата на один уточняющий ход."""
+    moment = time.time() if now is None else now
+    _purge_recent_media(moment)
+    picked = next(
+        (
+            item
+            for item in reversed(items)
+            if item.kind in {"audio", "video"} and item.data
+        ),
+        None,
+    )
+    if picked is None:
+        return
+    _RECENT_MEDIA[(int(chat_id), int(user_id))] = (
+        picked,
+        moment + _RECENT_MEDIA_TTL_SEC,
+    )
+
+
+def recent_media(
+    chat_id: int,
+    user_id: int,
+    *kinds: UserMediaKind,
+    now: float | None = None,
+) -> UserMedia | None:
+    moment = time.time() if now is None else now
+    _purge_recent_media(moment)
+    held = _RECENT_MEDIA.get((int(chat_id), int(user_id)))
+    if held is None:
+        return None
+    item, _expires = held
+    if kinds and item.kind not in kinds:
+        return None
+    return item
+
+
+def drop_recent_media(chat_id: int, user_id: int) -> None:
+    _RECENT_MEDIA.pop((int(chat_id), int(user_id)), None)
+
+
+def clear_recent_media() -> None:
+    _RECENT_MEDIA.clear()
+
+
+def _purge_recent_media(now: float) -> None:
+    expired = [key for key, (_item, until) in _RECENT_MEDIA.items() if until <= now]
+    for key in expired:
+        _RECENT_MEDIA.pop(key, None)
 
 
 def _outbound() -> MediaBucket | None:
@@ -589,9 +652,22 @@ class TranscribeMediaTool(BaseTool):
             language.strip() if isinstance(language, str) and language.strip() else None
         )
         source = _last_user_media("audio", "video")
+        from app.storage.upload_sessions import get_upload_request_context
+
+        ctx = get_upload_request_context()
+        from_recent = False
+        if source is None and ctx is not None:
+            source = recent_media(ctx.chat_id, ctx.user_id, "audio", "video")
+            from_recent = source is not None
         if source is None:
             return _error_json(
                 "Нет аудио или видео во вложении. Попросите пользователя прислать файл."
+            )
+        if from_recent:
+            logger.info(
+                "transcribe_recent_media",
+                kind=source.kind,
+                bytes=len(source.data),
             )
         from app.infra.cost_tracker import get_billing_user
         from app.infra.rate_limiter import rate_limiter
@@ -657,6 +733,8 @@ class TranscribeMediaTool(BaseTool):
             transcript = "\n\n".join(parts).strip()
             if not transcript:
                 return _error_json("Речь не распознана.")
+            if ctx is not None:
+                drop_recent_media(ctx.chat_id, ctx.user_id)
 
             amount, cost_source, rub = prefer_cost_rub(facts, estimated)
             provider = providers[0] if providers and len(set(providers)) == 1 else None

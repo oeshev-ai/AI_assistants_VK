@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.bot.constants import _MENU_ANCHOR
 from app.bot.handlers.presets import on_preset_apply
 from app.bot.states import NewAssistantSG
 from app.storage.assistant_presets import get_preset
@@ -49,6 +50,17 @@ class _State:
     async def clear(self) -> None:
         self.data = {}
         self.current = None
+
+
+class _MenuBot:
+    async def edit_message_reply_markup(
+        self,
+        *,
+        chat_id: int,
+        message_id: str | int,
+        reply_markup: object | None = None,
+    ) -> None:
+        del chat_id, message_id, reply_markup
 
 
 def _assistant() -> SimpleNamespace:
@@ -128,6 +140,7 @@ async def test_double_apply_keeps_one_persona(
     topics = InMemoryTopicStorage()
     chat_id = 6
     state = _State()
+    state.data[_MENU_ANCHOR] = "menu.1"
     edits: list[Any] = []
 
     async def edit(_message: Any, _text: str, markup: Any) -> None:
@@ -143,6 +156,7 @@ async def test_double_apply_keeps_one_persona(
         chat=SimpleNamespace(id=chat_id),
         message_id=21,
         answer=AsyncMock(),
+        bot=_MenuBot(),
     )
     query = SimpleNamespace(
         data=f"preset:apply:{preset.id}",
@@ -275,6 +289,7 @@ async def test_parallel_apply_claims_one_persona(
     topics = InMemoryTopicStorage()
     chat_id = 11
     state = _StallingState()
+    state.data[_MENU_ANCHOR] = "menu.1"
     monkeypatch.setattr(runtime, "_query_message", lambda query: query.message)
     monkeypatch.setattr(runtime, "_edit_inline", AsyncMock())
     monkeypatch.setattr(runtime, "_menu_for", AsyncMock(return_value=SimpleNamespace()))
@@ -285,6 +300,7 @@ async def test_parallel_apply_claims_one_persona(
         chat=SimpleNamespace(id=chat_id),
         message_id=24,
         answer=AsyncMock(),
+        bot=_MenuBot(),
     )
     query = SimpleNamespace(
         data=f"preset:apply:{preset.id}",

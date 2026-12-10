@@ -269,3 +269,61 @@ async def test_synthesize_speech_clips_long_text(
     assert seen["text"] == _clip_tts_text(raw)
     assert len(seen["text"]) <= TTS_MAX_CHARS
     assert body["chars"] == len(seen["text"])
+
+
+@pytest.mark.asyncio
+async def test_followup_transcribe_uses_previous_video(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """«Речь в текст» приходит следующим сообщением, без повторной загрузки."""
+    from app.llm.media_api import TranscriptionResult
+    from app.media.media_tools import (
+        clear_recent_media,
+        recent_media,
+        remember_recent_media,
+        reset_user_media,
+    )
+    from app.storage.upload_sessions import (
+        UploadRequestContext,
+        reset_upload_request_context,
+        set_upload_request_context,
+    )
+
+    async def fake_prepare(data, *, filename, is_video):
+        assert data == b"mp4"
+        assert filename == "clip.mp4"
+        assert is_video is True
+        return [(b"track", "track.mp3")]
+
+    async def fake_transcribe(*_args, **_kwargs):
+        return TranscriptionResult(text="распознанный текст")
+
+    monkeypatch.setattr("app.media.media_tools.prepare_audio_for_stt", fake_prepare)
+    monkeypatch.setattr(
+        "app.media.media_tools.audio_duration_seconds", AsyncMock(return_value=3.0)
+    )
+    monkeypatch.setattr("app.infra.job_queue.transcribe_audio", fake_transcribe)
+    from app.media import media_tools as media_tools_mod
+
+    monkeypatch.setattr(media_tools_mod.cost_tracker, "check_budget", AsyncMock())
+    monkeypatch.setattr(media_tools_mod.cost_tracker, "record", AsyncMock())
+    monkeypatch.setattr(
+        media_tools_mod.cost_tracker, "release_reservation", AsyncMock()
+    )
+
+    video = UserMedia(
+        kind="video", filename="clip.mp4", mime_type="video/mp4", data=b"mp4"
+    )
+    remember_recent_media(7, 9, [video])
+    media_token = set_user_media([])
+    ctx_token = set_upload_request_context(UploadRequestContext(chat_id=7, user_id=9))
+    try:
+        raw = await TranscribeMediaTool(object()).execute(language="ru")  # type: ignore[arg-type]
+        body = json.loads(raw)
+        assert body["status"] == "success"
+        assert "распознанный текст" in body["preview"]
+        assert recent_media(7, 9) is None
+    finally:
+        reset_user_media(media_token)
+        reset_upload_request_context(ctx_token)
+        clear_recent_media()

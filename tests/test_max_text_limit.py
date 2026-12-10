@@ -14,6 +14,7 @@ from app.bot.vk_text import (
     clip_max_text,
     max_text_units,
     split_max_text,
+    to_plain,
 )
 from app.vk.errors import SendMessage, VkBadRequest, VkRetryAfter
 
@@ -127,6 +128,33 @@ async def test_edit_stream_and_overflow_share_character_cut() -> None:
     assert max_text_units(shown) <= MAX_TEXT_SAFE
     await runtime._send_overflow(_Message(), text)  # type: ignore[arg-type]
     assert shown + "".join(sent) == text
+
+
+async def test_overflow_does_not_resend_markup_tail() -> None:
+    text = "Готово. Речь про **рекламу**."
+    sent: list[str] = []
+
+    class _Message:
+        async def answer(self, value: str) -> None:
+            sent.append(value)
+
+    await runtime._send_overflow(_Message(), text)  # type: ignore[arg-type]
+    assert sent == []
+
+
+async def test_overflow_tail_is_the_plain_remainder() -> None:
+    text = f"**{'абвг' * 1000}**"
+    sent: list[str] = []
+
+    class _Message:
+        async def answer(self, value: str) -> None:
+            sent.append(value)
+
+    await runtime._send_overflow(_Message(), text)  # type: ignore[arg-type]
+    plain = to_plain(text)
+    assert "".join(sent) == plain[MAX_TEXT_SAFE:]
+    assert sent
+    assert all("*" not in part for part in sent)
 
 
 async def test_send_text_retries_when_telegram_says_too_long(monkeypatch) -> None:

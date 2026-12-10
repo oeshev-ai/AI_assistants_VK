@@ -118,6 +118,89 @@ async def test_apply_reply_menu_updates_keyboard_in_place() -> None:
 
 
 @pytest.mark.asyncio
+async def test_keyboard_edit_uses_the_visible_message() -> None:
+    from app.bot.ui_chrome import _try_edit_chat_keyboard
+
+    history = {
+        "items": [
+            {
+                "from_id": 4,
+                "conversation_message_id": 31,
+                "text": "выбери",
+            },
+            {
+                "from_id": -1,
+                "conversation_message_id": 12,
+                "text": "Ответ",
+            },
+            {
+                "from_id": -1,
+                "conversation_message_id": 30,
+                "text": "Настройки",
+            },
+        ]
+    }
+
+    class _HistoryBot(_Bot):
+        def __init__(self) -> None:
+            super().__init__()
+
+            async def call(method: str, **_params: object) -> dict[str, object]:
+                assert method == "messages.getHistory"
+                return history
+
+            self.client = SimpleNamespace(group_id=1, call=call)
+
+    bot = _HistoryBot()
+    state = _State({_MENU_ANCHOR: "old.1"})
+    menu = _menu()
+    edited = await _try_edit_chat_keyboard(_message(bot), menu, state)  # type: ignore[arg-type]
+    assert edited is True
+    assert bot.markup_edits == [(12, menu)]
+    assert state.data[_MENU_ANCHOR] == 12
+
+
+@pytest.mark.asyncio
+async def test_keyboard_edit_keeps_the_message_text() -> None:
+    from app.vk.types import Bot
+
+    seen: list[dict[str, Any]] = []
+
+    class _Client:
+        group_id = 9
+
+        async def call(self, method: str, **_params: object) -> dict[str, object]:
+            assert method == "messages.getByConversationMessageId"
+            return {
+                "items": [
+                    {
+                        "conversation_message_id": 15,
+                        "from_id": -9,
+                        "text": "Ответ персоны",
+                        "attachments": [
+                            {
+                                "type": "doc",
+                                "doc": {"owner_id": -9, "id": 3, "access_key": "k"},
+                            }
+                        ],
+                    }
+                ]
+            }
+
+        async def edit_message(
+            self, peer_id: int, cmid: int, body: dict[str, Any]
+        ) -> None:
+            del peer_id, cmid
+            seen.append(body)
+
+    bot = Bot(_Client())  # type: ignore[arg-type]
+    await bot.edit_message_reply_markup(chat_id=4, message_id=15, reply_markup=_menu())
+    assert seen[0]["text"] == "Ответ персоны"
+    assert seen[0]["attachment"] == "doc-9_3_k"
+    assert "Персоны [A]" in seen[0]["keyboard"]
+
+
+@pytest.mark.asyncio
 async def test_apply_reply_menu_sends_when_nothing_to_edit() -> None:
     bot = _Bot()
     state = _State()

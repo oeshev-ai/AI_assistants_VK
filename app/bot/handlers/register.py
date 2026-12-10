@@ -46,9 +46,9 @@ from app.bot.handlers.commands import (
     cmd_cancel,
     cmd_help,
     cmd_menu,
-    on_menu_help_button,
     cmd_start,
     cmd_unknown,
+    on_menu_help_button,
 )
 from app.bot.handlers.media import (
     handle_audio,

@@ -127,9 +127,7 @@ class _PageAPI:
         if "userapi.com" in url:
             write(b"\x00\x00\x00\x18ftypisom" + b"m" * 64)
             return
-        write(
-            b'<html>"https:\\/\\/psv4.userapi.com\\/s\\/v1\\/clip.mp4"</html>'
-        )
+        write(b'<html>"https:\\/\\/psv4.userapi.com\\/s\\/v1\\/clip.mp4"</html>')
 
     async def call(self, method: str, **params: object) -> dict[str, object]:
         self.methods.append(method)

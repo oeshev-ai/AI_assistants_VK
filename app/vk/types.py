@@ -530,15 +530,41 @@ class Bot:
         reply_markup: object | None = None,
     ) -> None:
         attachment = keyboard_attachment(reply_markup)
-        body = {
+        body: dict[str, Any] = {
             "keyboard": json.dumps(attachment, ensure_ascii=False) if attachment else ""
         }
+        # messages.edit требует текст или вложение. Без них VK отклоняет
+        # смену клавиатуры, и подписи под полем ввода остаются прежними.
+        current = await self._message_by_cmid(int(chat_id), _positive_int(message_id))
+        if current is not None:
+            text = current.get("text")
+            if isinstance(text, str) and text:
+                body["text"] = text[:_EDIT_LIMIT]
+            tokens = _edit_attachment_tokens(current)
+            if tokens:
+                body["attachment"] = tokens
+            body["keep_snippets"] = 1
         try:
             await self.client.edit_message(
                 int(chat_id), _positive_int(message_id), body
             )
         except VkPermissionError as exc:
             logger.info("vk_permission_drop", chat_id=chat_id, error=str(exc))
+
+    async def _message_by_cmid(self, chat_id: int, cmid: int) -> dict[str, Any] | None:
+        if cmid <= 0:
+            return None
+        group_id = getattr(self.client, "group_id", None) or None
+        try:
+            raw = await self.client.call(
+                "messages.getByConversationMessageId",
+                peer_id=int(chat_id),
+                conversation_message_ids=str(cmid),
+                group_id=group_id,
+            )
+        except (VkBadRequest, VkNetworkError, VkPermissionError):
+            return None
+        return _message_with_cmid(raw, cmid)
 
     async def delete_message(self, *, chat_id: int, message_id: str | int) -> None:
         if not is_message_id(message_id):
@@ -852,6 +878,74 @@ def _bytes_of(payload: object, fallback: str) -> tuple[bytes, str]:
     if isinstance(data, bytes):
         return data, str(name)
     raise VkBadRequest("media payload has no bytes")
+
+
+def _edit_attachment_tokens(message: dict[str, Any]) -> str:
+    """Вложения в формате messages.edit, чтобы правка не стёрла файл."""
+    parts: list[str] = []
+    for item in message.get("attachments") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        obj = item.get(kind) if isinstance(kind, str) else None
+        if not isinstance(kind, str) or not isinstance(obj, dict):
+            continue
+        owner = obj.get("owner_id")
+        media = obj.get("id")
+        if not isinstance(owner, int) or isinstance(owner, bool):
+            continue
+        if not isinstance(media, int) or isinstance(media, bool):
+            continue
+        token = f"{kind}{owner}_{media}"
+        access = obj.get("access_key")
+        if isinstance(access, str) and access:
+            token = f"{token}_{access}"
+        parts.append(token)
+    return ",".join(parts)
+
+
+def _message_with_cmid(raw: object, cmid: int) -> dict[str, Any] | None:
+    items = raw.get("items") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return None
+    found: dict[str, Any] | None = None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        message = item.get("message")
+        message = message if isinstance(message, dict) else item
+        found = message
+        if message.get("conversation_message_id") == cmid:
+            return message
+    return found
+
+
+def latest_outgoing_cmid(raw: object, skip: set[int] | None = None) -> int | None:
+    """Cmid последнего сообщения сообщества, которое ещё можно править.
+
+    ``messages.getHistory`` не возвращает клавиатуру, поэтому ищем само
+    сообщение. ``skip`` — экран с inline-кнопками и служебные реплики,
+    которые удалятся в этом же ходе.
+    """
+    items = raw.get("items") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return None
+    ignored = skip or set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        message = item.get("message")
+        message = message if isinstance(message, dict) else item
+        from_id = message.get("from_id")
+        if not isinstance(from_id, int) or isinstance(from_id, bool) or from_id >= 0:
+            continue
+        cmid = message.get("conversation_message_id")
+        if not isinstance(cmid, int) or isinstance(cmid, bool) or cmid <= 0:
+            continue
+        if cmid in ignored:
+            continue
+        return cmid
+    return None
 
 
 def _positive_int(value: object) -> int:

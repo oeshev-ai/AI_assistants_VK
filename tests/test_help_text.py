@@ -8,12 +8,12 @@ from typing import Any
 import pytest
 
 from app.bot.constants import help_text, welcome_text
-from app.vk.types import Chat, Message
 from app.bot.handlers.commands import cmd_help, cmd_start, on_menu_help_button
 from app.bot.handlers.register import _register_handlers
 from app.bot.screens.memory import _EMPTY
 from app.bot.vk_text import MAX_TEXT_SAFE
 from app.infra.settings import get_settings
+from app.vk.types import Chat, Message
 
 
 def test_welcome_and_help_are_different_texts() -> None:

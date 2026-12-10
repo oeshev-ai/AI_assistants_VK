@@ -53,7 +53,13 @@ from app.bot.models import (  # noqa: F401
     _vision_model_of,
 )
 from app.bot.states import MemoryFileSG
-from app.vk.types import MessageId, is_message_id
+from app.vk.errors import VkNetworkError, VkPermissionError
+from app.vk.types import (
+    MessageId,
+    _positive_int,
+    is_message_id,
+    latest_outgoing_cmid,
+)
 
 
 def _query_message(query: CallbackQuery) -> Message | None:
@@ -181,9 +187,13 @@ async def _try_edit_chat_keyboard(
     этот вызов не отправляет.
     """
     data = await state.get_data()
-    anchor = data.get(_MENU_ANCHOR)
+    stored = data.get(_MENU_ANCHOR)
     bot = getattr(message, "bot", None)
-    if bot is None or not is_message_id(anchor):
+    if bot is None:
+        return False
+    visible = await _latest_outgoing_id(bot, message.chat.id, _keyboard_skip(message))
+    anchor = visible if visible is not None else stored
+    if not is_message_id(anchor):
         return False
     try:
         await bot.edit_message_reply_markup(
@@ -192,14 +202,52 @@ async def _try_edit_chat_keyboard(
             reply_markup=menu,
         )
     except VkBadRequest as exc:
-        logger.debug(
+        logger.warning(
             "menu_keyboard_edit_failed",
             chat_id=message.chat.id,
             message_id=anchor,
             error=str(exc),
         )
         return False
+    if anchor != stored:
+        await state.update_data({_MENU_ANCHOR: anchor})
+    logger.info(
+        "menu_keyboard_updated",
+        chat_id=message.chat.id,
+        message_id=anchor,
+    )
     return True
+
+
+def _keyboard_skip(message: Message) -> set[int]:
+    """Экран, с которого нажали кнопку, и реплики, которые сейчас удалятся."""
+    skip: set[int] = set()
+    own = _positive_int(getattr(message, "message_id", None))
+    if own:
+        skip.add(own)
+    bucket = _CHROME_BUCKET.get()
+    if bucket:
+        skip.update(_positive_int(item) for item in bucket)
+        skip.discard(0)
+    return skip
+
+
+async def _latest_outgoing_id(bot: object, chat_id: int, skip: set[int]) -> int | None:
+    """Последнее сообщение сообщества: на нём VK держит клавиатуру чата."""
+    client = getattr(bot, "client", None)
+    call = getattr(client, "call", None)
+    if not callable(call):
+        return None
+    try:
+        raw = await call(
+            "messages.getHistory",
+            peer_id=int(chat_id),
+            count=40,
+            group_id=getattr(client, "group_id", None) or None,
+        )
+    except (VkBadRequest, VkNetworkError, VkPermissionError):
+        return None
+    return latest_outgoing_cmid(raw, skip)
 
 
 async def _apply_reply_menu(

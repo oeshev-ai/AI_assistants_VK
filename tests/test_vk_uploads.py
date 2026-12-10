@@ -207,7 +207,9 @@ async def test_voice_fallback_keeps_ogg_name(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr("app.media.media_utils.to_opus_ogg", _ogg)
     bot = Bot(_API())  # type: ignore[arg-type]
-    sent = await bot.send_voice(4, type("P", (), {"data": b"raw", "filename": "answer.ogg"})())
+    sent = await bot.send_voice(
+        4, type("P", (), {"data": b"raw", "filename": "answer.ogg"})()
+    )
     assert sent.conversation_message_id == 1
     assert seen["filename"] == "voice.ogg"
     assert seen["data"] == b"OggSraw"

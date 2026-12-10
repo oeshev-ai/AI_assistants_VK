@@ -625,8 +625,7 @@ def _note_chat_keyboard(markup: object, message_id: object) -> None:
     from app.vk.types import is_message_id
 
     holds = bool(
-        getattr(markup, "persistent", False)
-        or getattr(markup, "is_persistent", False)
+        getattr(markup, "persistent", False) or getattr(markup, "is_persistent", False)
     )
     if holds and is_message_id(message_id):
         _LAST_MENU_MESSAGE.set(message_id)

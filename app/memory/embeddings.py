@@ -2,8 +2,9 @@
 
 Векторы разных моделей несравнимы, поэтому повтор — только тот же id модели.
 На 429 память ждёт дольше, чем генерация картинок: лимит провайдера часто
-держит дольше двух секунд. ``dimensions`` не отправляем:
-у ``baai/bge-m3`` размер фиксирован миграцией.
+держит дольше двух секунд. ``dimensions`` равен
+``MEMORY_EMBEDDING_DIM``: у ``openai/text-embedding-3-small`` нативный размер
+1536, в Postgres колонка ``vector(1024)``.
 """
 
 from __future__ import annotations
@@ -87,7 +88,7 @@ class MemoryEmbeddings:
         dim: int,
         user_id: int | None,
     ) -> tuple[tuple[float, ...], ...]:
-        payload = _payload(provider, texts, model=model)
+        payload = _payload(provider, texts, model=model, dim=dim)
         rub_per_usd = self._assistant.config.rub_per_usd
         estimated, _, _ = chat_cost_usd(
             usage=None,
@@ -141,11 +142,13 @@ def _payload(
     texts: Sequence[str],
     *,
     model: str,
+    dim: int,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
         "input": list(texts),
         "encoding_format": "float",
+        "dimensions": dim,
     }
     only = get_settings().memory_embedding_upstream_only
     if only:

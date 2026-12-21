@@ -587,12 +587,14 @@ class _ChromeBot(Bot):
         chat_id: int,
         message_id: str | int,
         reply_markup: object = _REPLY_MARKUP_UNSET,
+        **kwargs: object,
     ) -> Message:
         result = await super().edit_message_text(
             text,
             chat_id=chat_id,
             message_id=message_id,
             reply_markup=reply_markup,
+            **kwargs,
         )
         if _LAST_MENU_MESSAGE.get() == message_id:
             from app.vk.plain import to_plain

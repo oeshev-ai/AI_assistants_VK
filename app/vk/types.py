@@ -18,7 +18,12 @@ from app.vk.errors import (
     VkNetworkError,
     VkPermissionError,
 )
-from app.vk.plain import to_plain
+from app.vk.formatting import (
+    FormattedText,
+    clip_formatted,
+    slice_items,
+    utf16_len,
+)
 
 logger = structlog.get_logger("vk.types")
 
@@ -34,6 +39,7 @@ _LABEL_LIMIT = 40
 _SNACKBAR_LIMIT = 90
 _EDIT_LIMIT = 4096
 _SEND_LIMIT = 9000
+_EMPTY_FORMAT = '{"version":"1","items":[]}'
 
 MessageId = str | int
 
@@ -350,23 +356,24 @@ class Message(VkObject):
         self,
         text: str,
         reply_markup: object | None = None,
-        **_kwargs: object,
+        **kwargs: object,
     ) -> Message:
         return await self._bot().send_message(
-            self.chat.id, text, reply_markup=reply_markup
+            self.chat.id, text, reply_markup=reply_markup, **kwargs
         )
 
     async def edit_text(
         self,
         text: str,
         reply_markup: object = _UNSET,
-        **_kwargs: object,
+        **kwargs: object,
     ) -> Message:
         return await self._bot().edit_message_text(
             chat_id=self.chat.id,
             message_id=self.conversation_message_id or self.message_id,
             text=text,
             reply_markup=reply_markup,
+            **kwargs,
         )
 
     async def edit_reply_markup(self, reply_markup: object | None = None) -> None:
@@ -472,15 +479,19 @@ class Bot:
         chat_id: int,
         text: str,
         reply_markup: object | None = None,
-        **_kwargs: object,
+        **kwargs: object,
     ) -> Message:
         if int(chat_id) in self.stopped:
             logger.info("vk_send_skipped", chat_id=chat_id, reason="dialog_stopped")
             return Message(
                 message_id="", chat=Chat(id=int(chat_id)), text=text, bot=self
             )
-        plain = to_plain(text)[:_SEND_LIMIT]
+        formatted = _outgoing_text(text, kwargs, _SEND_LIMIT)
+        plain = formatted.text
         body: dict[str, Any] = {"text": plain}
+        payload = formatted.format_data()
+        if payload:
+            body["format_data"] = payload
         attachment = keyboard_attachment(reply_markup)
         if attachment is not None:
             body["keyboard"] = json.dumps(attachment, ensure_ascii=False)
@@ -506,9 +517,13 @@ class Bot:
         chat_id: int,
         message_id: str | int,
         reply_markup: object = _UNSET,
+        **kwargs: object,
     ) -> Message:
-        plain = to_plain(text)[:_EDIT_LIMIT]
+        formatted = _outgoing_text(text, kwargs, _EDIT_LIMIT)
+        plain = formatted.text
         body: dict[str, Any] = {"text": plain}
+        # Пустой items снимает оформление прошлой правки стрима.
+        body["format_data"] = formatted.format_data() or _EMPTY_FORMAT
         if reply_markup is not _UNSET:
             attachment = keyboard_attachment(reply_markup)
             body["keyboard"] = (
@@ -873,7 +888,11 @@ class Bot:
             return Message(message_id="", chat=Chat(id=int(chat_id)), bot=self)
         body: dict[str, Any] = {"attachment": attachment}
         if caption:
-            body["text"] = to_plain(caption)[:_SEND_LIMIT]
+            formatted = clip_formatted(caption, _SEND_LIMIT)
+            body["text"] = formatted.text
+            payload = formatted.format_data()
+            if payload:
+                body["format_data"] = payload
         keyboard = keyboard_attachment(reply_markup)
         if keyboard is not None:
             body["keyboard"] = json.dumps(keyboard, ensure_ascii=False)
@@ -1364,6 +1383,35 @@ def _payload(raw: object) -> dict[str, Any]:
         if isinstance(loaded, dict):
             return loaded
     return {}
+
+
+def _outgoing_text(text: str, kwargs: dict[str, object], limit: int) -> FormattedText:
+    """Готовый кусок с ``format_data`` либо исходная разметка модели."""
+    provided = None
+    if isinstance(kwargs, dict):
+        raw = kwargs.get("format_data")
+        if isinstance(raw, str) and raw:
+            provided = raw
+        elif isinstance(raw, dict):
+            provided = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+    if provided is None:
+        return clip_formatted(text, limit)
+    items = _items_from_format_data(provided)
+    clipped = text[:limit] if limit > 0 else ""
+    if len(text) > limit:
+        items = slice_items(items, 0, utf16_len(clipped))
+    return FormattedText(clipped, items)
+
+
+def _items_from_format_data(payload: str) -> list[dict[str, object]]:
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return []
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
 
 
 # Реэкспорт, чтобы правки стрима ловили классы, не импортируя их в каждом файле.

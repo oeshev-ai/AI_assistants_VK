@@ -42,6 +42,9 @@ _DOWNLOAD_HEADERS = {
 _DEFAULT_RPS = 20.0
 _MAX_ATTEMPTS = 5
 _BACKOFF_CAP = 8.0
+# format_data появился позже публичной 5.199; send/edit зовём этой версией.
+_FORMAT_API_VERSION = "5.245"
+_FORMAT_METHODS = frozenset({"messages.send", "messages.edit"})
 
 
 def new_random_id() -> int:
@@ -172,7 +175,7 @@ class VkClient:
             if value is not None and not str(key).startswith("_")
         }
         form["access_token"] = self.token
-        form["v"] = self.api_version
+        form["v"] = _method_api_version(method, self.api_version)
         started = time.monotonic()
         status = "error"
         try:
@@ -265,6 +268,9 @@ class VkClient:
         attachment = body.get("attachment")
         if attachment:
             params["attachment"] = attachment
+        format_data = body.get("format_data")
+        if isinstance(format_data, str) and format_data:
+            params["format_data"] = format_data
         raw = await self.call("messages.send", **params)
         item = _send_item(raw, peer_id)
         error = item.get("error")
@@ -300,6 +306,9 @@ class VkClient:
             params["attachment"] = body["attachment"]
         if "keep_snippets" in body:
             params["keep_snippets"] = body["keep_snippets"]
+        format_data = body.get("format_data")
+        if isinstance(format_data, str) and format_data:
+            params["format_data"] = format_data
         await self.call("messages.edit", **params)
 
     async def delete_messages(self, peer_id: int, cmids: list[int]) -> None:
@@ -443,6 +452,25 @@ class VkClient:
             raise VkNetworkError(str(exc)) from exc
         if total == 0:
             raise VkBadRequest("empty attachment", code="attachment.empty")
+
+
+def _method_api_version(method: str, configured: str) -> str:
+    """Для send/edit не ниже версии с ``format_data``."""
+    if method not in _FORMAT_METHODS:
+        return configured
+    if _version_tuple(configured) >= _version_tuple(_FORMAT_API_VERSION):
+        return configured
+    return _FORMAT_API_VERSION
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for item in value.split("."):
+        try:
+            parts.append(int(item))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts)
 
 
 def _send_item(raw: Any, peer_id: int) -> dict[str, Any]:

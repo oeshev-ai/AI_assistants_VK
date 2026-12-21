@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
@@ -54,10 +55,17 @@ from app.bot.vk_text import (
     MAX_TEXT_SAFE,
     clip_max_text,
     max_text_units,
-    split_max_text,
     to_plain,
 )
 from app.vk.errors import VkCantEditKind, VkEditTooOld, VkRetryAfter
+from app.vk.formatting import (
+    FormattedText,
+    clip_formatted,
+    format_outgoing,
+    slice_items,
+    split_formatted,
+    utf16_len,
+)
 
 
 def _public_error(exc: BaseException) -> str:
@@ -100,10 +108,19 @@ async def _send_text(message: Message, text: str) -> None:
     await _deliver_text(message, payload)
 
 
-async def _deliver_text(message: Message, payload: str) -> bool:
+async def _deliver_text(
+    message: Message, payload: str, format_data: str | None = None
+) -> bool:
     """False — кусок не ушёл, хвост слать не нужно."""
-    for chunk in split_max_text(payload, MAX_TEXT_SAFE):
-        if not await _answer_chunk(message, chunk):
+    if format_data is None and len(to_plain(payload)) <= MAX_TEXT_SAFE:
+        return await _answer_chunk(message, payload)
+    chunks = (
+        split_formatted(payload, MAX_TEXT_SAFE)
+        if format_data is None
+        else _split_prepared(payload, format_data, MAX_TEXT_SAFE)
+    )
+    for chunk in chunks:
+        if not await _answer_chunk(message, chunk.text, chunk.format_data()):
             return False
     return True
 
@@ -152,9 +169,16 @@ async def _flood_send(send: Callable[[], Awaitable[Any]]) -> Any:
     return sent
 
 
-async def _answer_chunk(message: Message, chunk: str) -> bool:
+async def _answer_chunk(
+    message: Message, chunk: str, format_data: str | None = None
+) -> bool:
     try:
-        if await _retry_after_flood(lambda: message.answer(chunk)) is False:
+        if (
+            await _retry_after_flood(
+                lambda: _answer_formatted(message, chunk, format_data)
+            )
+            is False
+        ):
             return False
         return True
     except VkRetryAfter as exc:
@@ -170,11 +194,17 @@ async def _answer_chunk(message: Message, chunk: str) -> bool:
 
 async def _answer_halved(message: Message, chunk: str) -> bool:
     """Один запасной рез пополам. Повторный отказ наружу не уходит."""
-    shorter = clip_max_text(chunk, max(1, max_text_units(chunk) // 2))
-    if not shorter or shorter == chunk:
+    formatted = clip_formatted(chunk, max(1, max_text_units(to_plain(chunk)) // 2))
+    shorter = formatted.text
+    if not shorter or shorter == to_plain(chunk):
         return False
     try:
-        if await _retry_after_flood(lambda: message.answer(shorter)) is False:
+        if (
+            await _retry_after_flood(
+                lambda: _answer_formatted(message, shorter, formatted.format_data())
+            )
+            is False
+        ):
             return False
     except VkRetryAfter as exc:
         logger.warning("Повтор после flood control не прошёл: %s", exc)
@@ -182,9 +212,17 @@ async def _answer_halved(message: Message, chunk: str) -> bool:
     except VkBadRequest as exc:
         logger.warning("Повторная отправка отклонена: %s", exc)
         return False
-    rest = chunk[len(shorter) :]
+    plain = to_plain(chunk)
+    rest = plain[len(shorter) :]
     if rest:
-        return await _deliver_text(message, rest)
+        items = slice_items(
+            format_outgoing(chunk).items,
+            utf16_len(shorter),
+            utf16_len(plain),
+        )
+        return await _deliver_text(
+            message, rest, FormattedText(rest, items).format_data()
+        )
     return True
 
 
@@ -259,15 +297,22 @@ async def _edit_stream(status: Message, text: str, previous: str) -> str:
     """Обновляет черновик ответа. 909/920 — новое сообщение, стрим продолжается в нём."""
     from app.bot.vk_text import VK_EDIT_TEXT_LIMIT
 
-    visible = clip_max_text(text, min(MAX_TEXT_SAFE, VK_EDIT_TEXT_LIMIT))
+    limit = min(MAX_TEXT_SAFE, VK_EDIT_TEXT_LIMIT)
+    visible = clip_max_text(text, limit)
     if not visible or visible == previous:
         return previous
+    outgoing, format_data = _stream_payload(text, visible, limit)
     try:
-        if await _retry_after_flood(lambda: status.edit_text(visible)) is False:
+        if (
+            await _retry_after_flood(
+                lambda: _edit_formatted(status, outgoing, format_data)
+            )
+            is False
+        ):
             return previous
     except (VkEditTooOld, VkCantEditKind) as exc:
         logger.info("vk_edit_fallback", error_code=getattr(exc, "error_code", None))
-        sent = await status.answer(visible)
+        sent = await _answer_formatted(status, outgoing, format_data)
         if isinstance(sent, Message):
             status.message_id = sent.message_id
             status.conversation_message_id = sent.conversation_message_id
@@ -301,9 +346,55 @@ async def _send_overflow(message: Message, text: str) -> None:
     Срез идёт по плоскому тексту: ``**`` и ссылки короче исходной строки,
     и ``text[len(head):]`` иначе отправлял окончание ответа отдельным сообщением.
     """
-    plain = to_plain(text)
+    formatted = format_outgoing(text)
+    plain = formatted.text
     if len(plain) <= MAX_TEXT_SAFE:
         return
     rest = plain[MAX_TEXT_SAFE:]
     if rest.strip():
-        await _deliver_text(message, rest)
+        items = slice_items(
+            formatted.items, utf16_len(plain[:MAX_TEXT_SAFE]), utf16_len(plain)
+        )
+        await _deliver_text(message, rest, FormattedText(rest, items).format_data())
+
+
+async def _answer_formatted(
+    message: Message, text: str, format_data: str | None
+) -> Any:
+    if format_data:
+        return await message.answer(text, format_data=format_data)
+    return await message.answer(text)
+
+
+async def _edit_formatted(status: Message, text: str, format_data: str | None) -> Any:
+    if format_data:
+        return await status.edit_text(text, format_data=format_data)
+    return await status.edit_text(text)
+
+
+def _stream_payload(text: str, visible: str, limit: int) -> tuple[str, str | None]:
+    """Короткий ответ отдаём с исходной разметкой, длинный — уже нарезанным."""
+    if len(to_plain(text)) <= limit:
+        return text, None
+    clipped = clip_formatted(text, limit)
+    if clipped.text != visible:
+        clipped = FormattedText(visible, clipped.items)
+    return clipped.text, clipped.format_data()
+
+
+def _split_prepared(text: str, format_data: str, limit: int) -> list[FormattedText]:
+    try:
+        payload = json.loads(format_data)
+    except json.JSONDecodeError:
+        payload = {}
+    raw_items = payload.get("items") if isinstance(payload, dict) else None
+    items = [item for item in raw_items or [] if isinstance(item, dict)]
+    chunks: list[FormattedText] = []
+    start = 0
+    while start < len(text):
+        piece = text[start : start + limit]
+        start_u = utf16_len(text[:start])
+        end_u = start_u + utf16_len(piece)
+        chunks.append(FormattedText(piece, slice_items(items, start_u, end_u)))
+        start += limit
+    return chunks

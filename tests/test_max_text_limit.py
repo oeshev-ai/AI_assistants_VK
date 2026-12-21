@@ -147,7 +147,7 @@ async def test_overflow_tail_is_the_plain_remainder() -> None:
     sent: list[str] = []
 
     class _Message:
-        async def answer(self, value: str) -> None:
+        async def answer(self, value: str, **_kwargs: object) -> None:
             sent.append(value)
 
     await runtime._send_overflow(_Message(), text)  # type: ignore[arg-type]

@@ -1,12 +1,24 @@
 """Длина и вид текста для VK.
 
 Чанки ответа — 4000 символов, как раньше. Правка сообщения — не длиннее
-4096, отправка целиком — не длиннее 9000. Разметки у VK нет.
+4096, отправка целиком — не длиннее 9000. Разметка модели уходит в
+``format_data``.
 """
 
 from __future__ import annotations
 
-from app.vk.plain import to_plain
+from app.vk.formatting import clip_formatted, split_formatted, to_plain
+
+__all__ = [
+    "MAX_TEXT_LIMIT",
+    "MAX_TEXT_SAFE",
+    "VK_EDIT_TEXT_LIMIT",
+    "VK_SEND_TEXT_LIMIT",
+    "clip_max_text",
+    "max_text_units",
+    "split_max_text",
+    "to_plain",
+]
 
 # Нарезка ответа. Потолок send — отдельно, чанки не раздуваем до 9000.
 MAX_TEXT_LIMIT = 4000
@@ -21,18 +33,10 @@ def max_text_units(text: str) -> int:
 
 
 def clip_max_text(text: str, limit: int = MAX_TEXT_SAFE) -> str:
-    """Префикс не длиннее ``limit`` символов."""
-    if limit <= 0 or not text:
-        return ""
-    plain = to_plain(text)
-    if len(plain) <= limit:
-        return plain
-    return plain[:limit]
+    """Префикс видимого текста не длиннее ``limit`` символов."""
+    return clip_formatted(text, limit).text
 
 
 def split_max_text(text: str, limit: int = MAX_TEXT_SAFE) -> list[str]:
-    """Режет плоский текст на куски не длиннее ``limit`` символов."""
-    if limit <= 0 or not text:
-        return []
-    plain = to_plain(text)
-    return [plain[index : index + limit] for index in range(0, len(plain), limit)]
+    """Режет видимый текст на куски не длиннее ``limit`` символов."""
+    return [chunk.text for chunk in split_formatted(text, limit)]

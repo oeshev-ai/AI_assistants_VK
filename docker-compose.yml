@@ -5,7 +5,10 @@ name: ai-assistants-vk
 # работали без реестра.
 x-app: &app
   image: ${APP_IMAGE:-ai-assistans:local}
-  build: .
+  build:
+    context: .
+    secrets:
+      - assistant_core_deploy_key
 
 services:
   redis:
@@ -167,7 +170,7 @@ services:
     # Sentinel в Redis (WorkerSettings.health_check_interval=30). Без живого
     # воркера ключ пропадает — compose помечает unhealthy.
     healthcheck:
-      test: ["CMD", "arq", "worker.WorkerSettings", "--check"]
+      test: ["CMD", "/bin/sh", "/app/scripts/docker-entrypoint.sh", "arq", "worker.WorkerSettings", "--check"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -239,3 +242,7 @@ volumes:
   redis_data:
   redis_queue_data:
   pg_data:
+
+secrets:
+  assistant_core_deploy_key:
+    file: ${ASSISTANT_CORE_DEPLOY_KEY_FILE:-.assistant_core_deploy_key}

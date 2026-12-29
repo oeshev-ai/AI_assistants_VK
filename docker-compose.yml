@@ -1,9 +1,9 @@
 name: ai-assistants-vk
 
 # APP_IMAGE: тег GHCR, который публикует workflow Deploy (docker compose pull).
-# Локальный pin этого checkout: ai-assistans-vk:951bc47.
+# Локальный pin этого checkout: ai-assistans-vk:0dc00f0.
 x-app: &app
-  image: ${APP_IMAGE:-ai-assistans-vk:951bc47}
+  image: ${APP_IMAGE:-ai-assistans-vk:0dc00f0}
   build:
     context: .
     secrets:

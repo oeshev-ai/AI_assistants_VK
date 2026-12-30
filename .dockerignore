@@ -25,5 +25,3 @@ app/docs/
 *.jpeg
 *.webp
 .assistant_core_deploy_key
-delivery
-dist

@@ -19,8 +19,6 @@ import structlog
 from assistant_core.config.core_settings import (
     CoreSettings,
     _choice,
-    _float_in,
-    _int_between,
     _optional_int,
     _positive_float,
     _strict_flag,
@@ -48,16 +46,6 @@ class Settings(CoreSettings):
         if snapshot is not None and name in snapshot:
             return snapshot[name]
         return object.__getattribute__(self, name)
-
-    @property
-    def memory_embed_rate_limit_retries(self) -> int:
-        """VK keeps the measured 429 schedule: 5 retries, base 5 s."""
-        return _int_between("MEMORY_EMBED_RATE_LIMIT_RETRIES", 5, 1, 10)
-
-    @property
-    def memory_embed_rate_limit_base_seconds(self) -> float:
-        """VK pauses 5, 10, 20, 40, 60 without Retry-After."""
-        return _float_in("MEMORY_EMBED_RATE_LIMIT_BASE_SECONDS", 5.0, 0.1, 60.0)
 
     @property
     def vk_group_token(self) -> str:

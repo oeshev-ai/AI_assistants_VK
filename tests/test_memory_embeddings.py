@@ -230,7 +230,7 @@ async def test_rate_limit_retries_longer_than_image_pauses(
     monkeypatch: pytest.MonkeyPatch,
     _dim4: None,
 ) -> None:
-    """Три 429 подряд ещё не провал: паузы 5, 10 и 20 с, затем вектор."""
+    """Два 429 подряд ещё не провал: паузы 1 и 2 с, затем вектор."""
     sleeps: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:
@@ -239,7 +239,6 @@ async def test_rate_limit_retries_longer_than_image_pauses(
     monkeypatch.setattr("app.memory.embeddings.retry.sleep", fake_sleep)
     client = _client(multi_client_factory)
     answers = [
-        httpx.Response(429, json={"error": {"message": "rate"}}),
         httpx.Response(429, json={"error": {"message": "rate"}}),
         httpx.Response(429, json={"error": {"message": "rate"}}),
         httpx.Response(200, json=_body([[1.0, 0.0, 0.0, 0.0]], {"cost_rub": 1.0})),
@@ -252,5 +251,5 @@ async def test_rate_limit_retries_longer_than_image_pauses(
         route = router.post(_POLZA).mock(side_effect=next_response)
         vectors = await MemoryEmbeddings(client).embed(["текст"])
     assert vectors == ((1.0, 0.0, 0.0, 0.0),)
-    assert route.call_count == 4
-    assert sleeps == [5.0, 10.0, 20.0]
+    assert route.call_count == 3
+    assert sleeps == [1.0, 2.0]

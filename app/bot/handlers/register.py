@@ -259,9 +259,9 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
         )
     if capability_on("memory_store"):
         dispatcher.callback_query.register(on_memory_list, F.data == "mem:list")
-    if capability_on("memory_store"):
+    if capability_on("memory_personal"):
         dispatcher.callback_query.register(on_memory_remember, F.data == "mem:remember")
-    if capability_on("memory_store"):
+    if capability_on("memory_personal"):
         dispatcher.callback_query.register(
             on_memory_remember_cancel, F.data == "mem:remember:cancel"
         )

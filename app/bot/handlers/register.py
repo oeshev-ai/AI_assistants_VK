@@ -176,6 +176,7 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(cmd_cancel, Command("cancel"))
     if capability_on("memory_store"):
         dispatcher.message.register(cmd_memory, Command("memory"))
+    if capability_on("memory_personal"):
         dispatcher.message.register(cmd_remember, Command("remember"))
     dispatcher.message.register(on_menu_label, MenuLabel())
     dispatcher.callback_query.register(
@@ -246,7 +247,7 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
         dispatcher.callback_query.register(
             on_memory_stats_tab, F.data == "mem:tab:stats"
         )
-    if capability_on("memory_rag"):
+    if capability_on("save_offer"):
         dispatcher.callback_query.register(
             on_memory_save, F.data.startswith("mem:save:")
         )
@@ -298,7 +299,7 @@ def _register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(sg_new_assistant_models, NewAssistantSG.models, F.text)
     dispatcher.message.register(sg_new_topic_name, NewTopicSG.name, F.text)
     dispatcher.message.register(sg_rename_topic_name, RenameTopicSG.name, F.text)
-    if capability_on("memory_store"):
+    if capability_on("memory_personal"):
         dispatcher.message.register(sg_remember_text, RememberSG.text, F.text)
     if capability_on("memory_rag"):
         dispatcher.message.register(sg_memory_file_wait, MemoryFileSG.upload, F.text)

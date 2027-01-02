@@ -18,10 +18,15 @@ def test_deploy_copies_compose_and_keeps_postgres_digest() -> None:
     script = text.split("script: |", 1)[1]
     assert "cd /home/deploy/AI_assistants_VK" in script
     assert "AI_assistants_MAX" not in script
-    assert "docker compose --profile arq --profile memory pull bot worker redis redis-queue" in script
+    assert (
+        "docker compose --profile arq --profile memory pull bot worker redis redis-queue"
+        in script
+    )
     assert "github.sha" in script
     assert "APP_IMAGE=" in script
-    pull = script.index("docker compose --profile arq --profile memory pull bot worker redis redis-queue")
+    pull = script.index(
+        "docker compose --profile arq --profile memory pull bot worker redis redis-queue"
+    )
     rewrite = script.index('sed -i "s|^APP_IMAGE=')
     assert pull < rewrite
     assert "if [ ! -f .env ]" in script
@@ -35,7 +40,10 @@ def test_deploy_copies_compose_and_keeps_postgres_digest() -> None:
     assert "--dry-run" in script
     assert "--no-build" in script
     assert "docker compose build" not in script
-    assert "docker compose --profile memory --profile arq up -d --no-build --pull never" in script
+    assert (
+        "docker compose --profile memory --profile arq up -d --no-build --pull never"
+        in script
+    )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "timeout-minutes:" in ci
 
